@@ -4,14 +4,16 @@
 // test_signal_chain.cc — Integration tests for ATSC 3.0 signal chain
 //
 // Tests the complete signal flow from IQ capture through bootstrap detection
-// and L1 decoding to ConfigBus distribution.
+// and L1 decoding to ConfigBus distribution. Supports captures at any
+// sample rate (resamples to 6.144 MS/s for bootstrap processing).
 //
-// Requires real ATSC 3.0 IQ captures in test/captures/ (via git-lfs)
+// Requires ATSC 3.0 IQ captures in test/captures/ (via git-lfs)
 
 #include "bootstrap_detector.h"
 #include "config_bus.h"
 #include "iq_source.h"
 #include "iq_source_factory.h"
+#include "resampler.h"
 
 #include <cmath>
 #include <filesystem>
@@ -31,8 +33,46 @@ namespace {
 #endif
 const std::string kCapturesDir = std::string(SOURCE_DIR) + "/test/captures";
 
-// Both fixtures are at the A/321 bootstrap rate (see their .sigmf-meta).
-constexpr double kDefaultSampleRate = 6.144e6;
+// Bootstrap processing rate (A/321)
+constexpr double kBootstrapSampleRate = 6.144e6;
+
+// Parse sample rate from SigMF metadata
+double get_sample_rate(const std::string& capture_file) {
+    namespace fs = std::filesystem;
+    std::string meta_file = fs::path(capture_file).replace_extension(".sigmf-meta").string();
+
+    std::ifstream f(meta_file);
+    if (!f.is_open()) {
+        return kBootstrapSampleRate;  // Default
+    }
+
+    std::string content((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    const std::string key = "\"core:sample_rate\"";
+    size_t pos = content.find(key);
+    if (pos != std::string::npos) {
+        pos = content.find(":", pos + key.size());
+        if (pos != std::string::npos) {
+            pos++;
+            while (pos < content.size() && (content[pos] == ' ' || content[pos] == '\t')) {
+                pos++;
+            }
+            size_t end = pos;
+            while (end < content.size() &&
+                   (std::isdigit(content[end]) || content[end] == '.' || content[end] == 'e' ||
+                    content[end] == 'E' || content[end] == '+' || content[end] == '-')) {
+                end++;
+            }
+            if (end > pos) {
+                try {
+                    return std::stod(content.substr(pos, end - pos));
+                } catch (...) {
+                    // Fall through to default
+                }
+            }
+        }
+    }
+    return kBootstrapSampleRate;
+}
 
 // IQSource::read() always fills std::complex<float> (see iq_source.h) --
 // reinterpret_cast-ing a sample_t* buffer to std::complex<float>* and
@@ -109,18 +149,46 @@ protected:
             GTEST_SKIP() << "No IQ captures available in " << kCapturesDir
                          << " (git-lfs pointer files are ignored; run `git lfs pull`)";
         }
+        sample_rate_ = get_sample_rate(capture_file_);
+        needs_resampling_ = std::abs(sample_rate_ - kBootstrapSampleRate) > 1000.0;
+        std::cout << "Capture: " << capture_file_ << " at " << sample_rate_ / 1e6 << " MS/s";
+        if (needs_resampling_) {
+            std::cout << " (will resample to " << kBootstrapSampleRate / 1e6 << " MS/s)";
+        }
+        std::cout << std::endl;
+    }
+
+    // Resample data from capture rate to bootstrap rate if needed
+    std::vector<sample_t> resample_to_bootstrap_rate(const sample_t* in, size_t n) {
+        if (!needs_resampling_) {
+            return std::vector<sample_t>(in, in + n);
+        }
+
+        dsp::ResamplerConfig cfg;
+        cfg.input_rate_hz = static_cast<uint64_t>(sample_rate_);
+        cfg.output_rate_hz = static_cast<uint64_t>(kBootstrapSampleRate);
+        dsp::Resampler resampler(cfg);
+
+        size_t max_out = static_cast<size_t>(
+            static_cast<double>(n) * kBootstrapSampleRate / sample_rate_ + 1000);
+        std::vector<sample_t> out(max_out);
+        size_t written = resampler.process(in, n, out.data(), max_out);
+        out.resize(written);
+        return out;
     }
 
     std::string capture_file_;
+    double sample_rate_ = kBootstrapSampleRate;
+    bool needs_resampling_ = false;
 };
 
 // Test: FileSource can load real IQ capture
 TEST_F(SignalChainTest, FileSourceLoadsCapture) {
-    auto source = hal::create_file_source(capture_file_, kDefaultSampleRate, false);
+    auto source = hal::create_file_source(capture_file_, sample_rate_, false);
     ASSERT_NE(source, nullptr) << "Failed to create FileSource for " << capture_file_;
 
     EXPECT_TRUE(source->is_connected());
-    EXPECT_EQ(source->get_sample_rate(), kDefaultSampleRate);
+    EXPECT_EQ(source->get_sample_rate(), sample_rate_);
 
     // Read some samples
     std::vector<std::complex<float>> buf(10000);
@@ -135,7 +203,6 @@ TEST_F(SignalChainTest, FileSourceLoadsCapture) {
     power /= n;
     double power_dbfs = 10.0 * std::log10(power + 1e-20);
 
-    std::cout << "Capture: " << capture_file_ << std::endl;
     std::cout << "Read " << n << " samples, power = " << power_dbfs << " dBFS" << std::endl;
 
     EXPECT_GT(power, 1e-10) << "Samples appear to be all zeros";
@@ -143,35 +210,37 @@ TEST_F(SignalChainTest, FileSourceLoadsCapture) {
 
 // Test: Bootstrap detection on real capture
 TEST_F(SignalChainTest, BootstrapDetectionOnCapture) {
-    auto source = hal::create_file_source(capture_file_, kDefaultSampleRate, false);
+    auto source = hal::create_file_source(capture_file_, sample_rate_, false);
     ASSERT_NE(source, nullptr);
+
+    // Read enough samples for bootstrap detection (~500ms worth at capture rate)
+    size_t samples_to_read = static_cast<size_t>(sample_rate_ * 0.5);
+    std::vector<sample_t> raw_buf(samples_to_read);
+    size_t raw_read = read_samples(*source, raw_buf.data(), raw_buf.size());
+    raw_buf.resize(raw_read);
+
+    // Resample to bootstrap rate if needed
+    std::vector<sample_t> buf = resample_to_bootstrap_rate(raw_buf.data(), raw_buf.size());
 
     sync::BootstrapDetector detector;
 
-    // Read and process samples looking for bootstrap
     constexpr size_t kChunkSize = 10000;
-    constexpr size_t kMaxSamples = 1000000;  // ~163 ms at 6.144 MS/s
-    std::vector<sample_t> buf(kChunkSize);
-
     bool detected = false;
     sync::BootstrapDetection detection;
     size_t total_samples = 0;
 
-    while (total_samples < kMaxSamples && !detected) {
-        size_t n = read_samples(*source, buf.data(), buf.size());
-        if (n == 0) {
-            break;  // EOF
-        }
-
-        auto det = detector.process(buf.data(), n);
+    while (total_samples < buf.size() && !detected) {
+        size_t n = std::min(kChunkSize, buf.size() - total_samples);
+        auto det = detector.process(buf.data() + total_samples, n);
         if (det.detected) {
             detected = true;
             detection = det;
+            detection.sample_index += total_samples;
         }
         total_samples += n;
     }
 
-    std::cout << "Processed " << total_samples << " samples" << std::endl;
+    std::cout << "Processed " << total_samples << " samples (at bootstrap rate)" << std::endl;
 
     if (detected) {
         std::cout << "Bootstrap detected at sample " << detection.sample_index << std::endl;
@@ -272,7 +341,7 @@ TEST_F(SignalChainTest, ObserverUnregistration) {
 
 // Test: Signal power measurement from capture
 TEST_F(SignalChainTest, SignalPowerMeasurement) {
-    auto source = hal::create_file_source(capture_file_, kDefaultSampleRate, false);
+    auto source = hal::create_file_source(capture_file_, sample_rate_, false);
     ASSERT_NE(source, nullptr);
 
     // Read a chunk of samples
