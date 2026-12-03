@@ -32,7 +32,8 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   v0.2.0), rational resampler, DC-centred carrier mapping (A/322 8.3),
   pilot boosting +-1/A (lib and RTL, register map v0.4.0), preamble
   layout + demodulator, QPSK labels (Table C.1.1, lib and RTL). Float
-  827/827 unit+integration (hardware tests skipped), fxp unit 769/769.
+  827/827 unit+integration on the old synthetic captures, fxp unit
+  769/769; with the 2026-11-27 captures integration is 16/20 (see Open).
 - RTL done through 9.9 plus `cp_removal.v`; frame_sync/frame_correlator
   RTL deleted (6aedd94, register map v0.3.0). Stale against the golden
   model (bench fails visibly): `bootstrap_detector.v`.
@@ -54,8 +55,14 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
 - Not done in lib: CDL (inter-subframe HTI); nothing fills
   `Atsc3Config`; cell block r=0, time block CTI-only until the PLP chain;
   register map `c_source` cites removed `l1_decoder.h` (needs approval).
-- No off-air capture; `test/captures/` is synthetic (A/321 bootstraps in
-  Gaussian fill). A real capture is the only end-to-end conformance test.
+- Captures (2e55e02, 2026-11-27 ch35/ch38) hold no ATSC 3.0: a CW tone
+  has 99.8% / 83% of the power, no 5.83 MHz band, no CP correlation, and
+  an A/321 symbol-0 matched filter (major 0, minors 0-7) peaks at <=0.09
+  over 10 s vs 0.32 for a -10 dB control. Their bootstrap annotations come
+  from `capture_iq.py`'s Schmidl-Cox check, which any tone passes. 4/20
+  integration tests fail (IqReplay detection/CFO/decode/FrameSync), and
+  `BootstrapDetectionOnCapture` passes on a tone false alarm (CFO = tone
+  mod 3 kHz). 2e55e02 tests double-add the chunk offset to `sample_index`.
 - `main`/`develop` do not configure on this host (Boost 1.90 has no
   `boost_system`); verified by direct compiles.
 - The equalizer needs the Q30 registers (`cfg_min_mag_sq_q30`,
