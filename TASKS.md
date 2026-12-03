@@ -65,8 +65,6 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
 - `libgnuradio-atsc3` has unresolved `atsc3::av` symbols without
   `atsc3_av` (no FFmpeg/GStreamer here): the Python module fails to
   import; the block test compiles the block source in instead.
-- `bootstrap_detect` default threshold 0.7 vs the detector's 0.02 (~12
-  dB less sensitive); header/GRC docs predate 67c175c (need approval).
 - `main`/`develop` do not configure on this host (Boost 1.90 has no
   `boost_system`); verified by direct compiles.
 - The equalizer needs the Q30 registers (`cfg_min_mag_sq_q30`,
