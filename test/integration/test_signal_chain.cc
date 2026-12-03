@@ -234,8 +234,7 @@ TEST_F(SignalChainTest, BootstrapDetectionOnCapture) {
         auto det = detector.process(buf.data() + total_samples, n);
         if (det.detected) {
             detected = true;
-            detection = det;
-            detection.sample_index += total_samples;
+            detection = det;  // sample_index counts from the detector's reset
         }
         total_samples += n;
     }

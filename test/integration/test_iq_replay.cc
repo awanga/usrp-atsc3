@@ -276,8 +276,7 @@ TEST_F(IqReplayTest, BootstrapDetectionTiming) {
         auto det = detector.process(buf.data() + total_samples, n);
         if (det.detected) {
             detected = true;
-            detection = det;
-            detection.sample_index += total_samples;
+            detection = det;  // sample_index counts from the detector's reset
         }
         total_samples += n;
     }
@@ -465,9 +464,10 @@ TEST_F(IqReplayTest, BootstrapDetectDecodeChain) {
               << int(r.signaling.preamble_structure) << std::endl;
 }
 
-// Test: bootstrap detection and frame sync tracking
-// For captures with multiple annotated bootstraps (synthetic), verifies all are found.
-// For captures with a single bootstrap annotation (real), verifies at least that one is detected.
+// Test: every annotated bootstrap (capture_iq.py's A/321 matched filter,
+// independent of BootstrapDetector) whose decode window lies in the
+// capture is detected, decoded and accepted by FrameSync at its annotated
+// position, and FrameSync locks once it has seen two.
 TEST_F(IqReplayTest, FrameSyncTracksBootstraps) {
     auto source = hal::create_file_source(capture_file_, sample_rate_, false);
     ASSERT_NE(source, nullptr);
@@ -500,7 +500,7 @@ TEST_F(IqReplayTest, FrameSyncTracksBootstraps) {
         size_t n = std::min(kChunk, samples.size() - pos);
         sync::BootstrapDetection det = detector.process(samples.data() + pos, n);
         if (det.detected) {
-            size_t abs_idx = pos + det.sample_index;
+            size_t abs_idx = det.sample_index;  // counts from the detector's reset
             if (abs_idx + window.size() <= samples.size()) {
                 sync::FreqCorrectionConfig fc_config;
                 fc_config.sample_rate_hz = sync::kBootstrapSampleRateHz;
@@ -510,7 +510,7 @@ TEST_F(IqReplayTest, FrameSyncTracksBootstraps) {
                 sync::BootstrapDecodeResult r;
                 if (decoder.decode(window.data(), &r)) {
                     size_t start = abs_idx + static_cast<size_t>(r.timing_offset);
-                    frame_sync.on_bootstrap(start, r.signaling);
+                    EXPECT_TRUE(frame_sync.on_bootstrap(start, r.signaling)) << start;
                     detections++;
                 }
             }
@@ -522,14 +522,26 @@ TEST_F(IqReplayTest, FrameSyncTracksBootstraps) {
     std::cout << "Detected " << detections << " bootstraps, " << events.size() << " frame events"
               << std::endl;
 
-    // For any capture, we should detect at least the first annotated bootstrap
-    ASSERT_GE(detections, 1u) << "No bootstraps detected";
-    ASSERT_GE(events.size(), 1u) << "No frame events generated";
-
-    // Verify the first detection is near the first annotation
-    size_t expected_first = to_bootstrap_rate_index(first_bootstrap_);
-    EXPECT_NEAR(static_cast<double>(events[0].sample_index), static_cast<double>(expected_first),
-                100.0);
+    std::vector<size_t> expected;
+    for (size_t b : bootstraps_) {
+        size_t at = to_bootstrap_rate_index(b);
+        if (at + window.size() <= samples.size()) {
+            expected.push_back(at);
+        }
+    }
+    ASSERT_FALSE(expected.empty()) << "no annotated bootstrap fits in the capture";
+    ASSERT_EQ(events.size(), expected.size());
+    for (size_t i = 0; i < events.size(); i++) {
+        // The annotation index is truncated on conversion to 6.144 MS/s.
+        EXPECT_NEAR(static_cast<double>(events[i].sample_index), static_cast<double>(expected[i]),
+                    2.0)
+            << "frame " << i;
+        EXPECT_EQ(events[i].frame_number, i);
+        EXPECT_FALSE(events[i].predicted);
+    }
+    EXPECT_EQ(frame_sync.get_rejected_count(), 0u);
+    EXPECT_EQ(frame_sync.get_state(),
+              expected.size() > 1 ? sync::FrameSyncState::LOCKED : sync::FrameSyncState::ACQUIRING);
 }
 
 // Test: Signal quality metrics from capture
