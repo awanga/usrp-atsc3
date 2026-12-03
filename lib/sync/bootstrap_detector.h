@@ -42,6 +42,10 @@
 // With the default threshold the detector needs about -2 dB SNR; the
 // metric scales as (SNR / (1 + SNR))^4.
 //
+// A narrowband line (CW tone, spur, DC offset) satisfies both repetitions
+// at any lag: one stronger than the bootstrap hides it. Feed the detector
+// (and BootstrapDecoder) from LineExcisor (line_excisor.h).
+//
 // AXI4-S Interface Contract:
 //   Input:  TDATA=cf32 (ci16 fixed-point), TVALID, TREADY (6.144 MS/s IQ)
 //   Output: Detection event with sample index and CFO estimate

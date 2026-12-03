@@ -18,6 +18,7 @@
 #include "freq_correction.h"
 #include "iq_source.h"
 #include "iq_source_factory.h"
+#include "line_excisor.h"
 #include "resampler.h"
 
 #include <algorithm>
@@ -206,6 +207,23 @@ protected:
         std::cout << std::endl;
     }
 
+    // The capture at the bootstrap rate with narrowband lines (spurs, DC
+    // offset) removed, aligned with the input: LineExcisor's delay is
+    // flushed with zeros and dropped.
+    std::vector<sample_t> bootstrap_stream(const sample_t* in, size_t n) {
+        std::vector<sample_t> x = resample_to_bootstrap_rate(in, n);
+        const size_t len = x.size();
+        x.resize(len + sync::LineExcisor::kDelay);
+        sync::LineExcisor excisor;
+        std::vector<sample_t> out(x.size());
+        excisor.process(x.data(), out.data(), x.size());
+        if (excisor.get_capped_frames() > 0) {
+            std::cout << "Line excision hit its bin limit in " << excisor.get_capped_frames()
+                      << " frames" << std::endl;
+        }
+        return std::vector<sample_t>(out.begin() + sync::LineExcisor::kDelay, out.end());
+    }
+
     // Resample data from capture rate to bootstrap rate if needed
     std::vector<sample_t> resample_to_bootstrap_rate(const sample_t* in, size_t n) {
         if (!needs_resampling_) {
@@ -260,8 +278,8 @@ TEST_F(IqReplayTest, BootstrapDetectionTiming) {
     size_t raw_read = read_samples(*source, raw_buf.data(), raw_buf.size());
     raw_buf.resize(raw_read);
 
-    // Resample to bootstrap rate if needed
-    std::vector<sample_t> buf = resample_to_bootstrap_rate(raw_buf.data(), raw_buf.size());
+    // Resample to bootstrap rate if needed and remove narrowband lines
+    std::vector<sample_t> buf = bootstrap_stream(raw_buf.data(), raw_buf.size());
 
     sync::BootstrapDetector detector;
     auto start = std::chrono::high_resolution_clock::now();
@@ -321,8 +339,8 @@ TEST_F(IqReplayTest, FrequencyCorrectionReducesCfo) {
     size_t raw_read = read_samples(*source, raw_buf.data(), raw_buf.size());
     raw_buf.resize(raw_read);
 
-    // Resample to bootstrap rate
-    std::vector<sample_t> buf = resample_to_bootstrap_rate(raw_buf.data(), raw_buf.size());
+    // Resample to bootstrap rate and remove narrowband lines
+    std::vector<sample_t> buf = bootstrap_stream(raw_buf.data(), raw_buf.size());
 
     // First detect bootstrap
     sync::BootstrapDetector detector;
@@ -425,8 +443,8 @@ TEST_F(IqReplayTest, BootstrapDetectDecodeChain) {
     size_t raw_read = read_samples(*source, raw_buf.data(), raw_buf.size());
     raw_buf.resize(raw_read);
 
-    // Resample to bootstrap rate
-    std::vector<sample_t> buf = resample_to_bootstrap_rate(raw_buf.data(), raw_buf.size());
+    // Resample to bootstrap rate and remove narrowband lines
+    std::vector<sample_t> buf = bootstrap_stream(raw_buf.data(), raw_buf.size());
 
     sync::BootstrapDetector detector;
     sync::BootstrapDetection det = detector.process(buf.data(), buf.size());
@@ -479,9 +497,8 @@ TEST_F(IqReplayTest, FrameSyncTracksBootstraps) {
         raw_samples.insert(raw_samples.end(), chunk.begin(), chunk.begin() + n);
     }
 
-    // Resample to bootstrap rate
-    std::vector<sample_t> samples =
-        resample_to_bootstrap_rate(raw_samples.data(), raw_samples.size());
+    // Resample to bootstrap rate and remove narrowband lines
+    std::vector<sample_t> samples = bootstrap_stream(raw_samples.data(), raw_samples.size());
 
     sync::BootstrapDetector detector;
     sync::BootstrapDecoder decoder;

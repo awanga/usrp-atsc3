@@ -18,6 +18,7 @@ set(LIB_TEST_SOURCES
     test_bootstrap_signal.cc
     test_bootstrap_detector.cc
     test_bootstrap_decoder.cc
+    test_line_excisor.cc
     test_cp_removal.cc
     test_fft_engine.cc
     test_freq_correction.cc
