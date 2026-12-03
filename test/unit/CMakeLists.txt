@@ -156,3 +156,27 @@ gtest_discover_tests(bench_signal_chain
     PROPERTIES
         LABELS "benchmark"
 )
+
+#------------------------------------------------------------------------------
+# blocks/ tests (GNU Radio flowgraphs; float build with GNU Radio only)
+#------------------------------------------------------------------------------
+# The block source is compiled in rather than linking libgnuradio-atsc3,
+# which needs atsc3_av for the A/V player block.
+if(TARGET gnuradio-atsc3)
+    add_executable(test_bootstrap_detect_block test_bootstrap_detect_block.cc
+        ${CMAKE_SOURCE_DIR}/blocks/atsc3_bootstrap_detect_impl.cc)
+    target_include_directories(test_bootstrap_detect_block
+        PRIVATE ${CMAKE_SOURCE_DIR}/blocks ${CMAKE_SOURCE_DIR}/lib)
+    target_link_libraries(test_bootstrap_detect_block
+        PRIVATE
+            atsc3_lib
+            gnuradio::gnuradio-runtime
+            gnuradio::gnuradio-blocks
+            GTest::gtest
+            GTest::gtest_main
+    )
+    gtest_discover_tests(test_bootstrap_detect_block
+        PROPERTIES
+            LABELS "unit"
+    )
+endif()
