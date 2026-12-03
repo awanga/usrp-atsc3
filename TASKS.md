@@ -34,7 +34,8 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   layout + demodulator, QPSK labels (Table C.1.1, lib and RTL); docs
   7af7544. Float 827/827 on the old synthetic captures, fxp unit 769/769;
   integration 15/20 on the 2026-11-27 captures (see Open). `LineExcisor`
-  before bootstrap detect/decode (70d2dcf); TVRX gain fix (d7ba6b0).
+  before bootstrap detect/decode (70d2dcf); TVRX gain (d7ba6b0) and
+  RSSI NaN (3caad98); GR `bootstrap_detect` block fixed (67c175c).
 - RTL done through 9.9 plus `cp_removal.v`; frame_sync/frame_correlator
   RTL deleted (6aedd94, register map v0.3.0). Stale against the golden
   model (bench fails visibly): `bootstrap_detector.v`.
@@ -61,20 +62,19 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   no bootstrap per `capture_iq.py --verify`). Recapture with
   `capture_iq.py`/`scanner.py`; `test/captures/README.md` still calls
   them broadcasts (update at recapture, needs approval).
-- GR `bootstrap_detect` block: no `LineExcisor`, re-runs unconsumed
-  input through the detector, tags `sample_index` as a relative offset.
-- `UHDSource::get_rssi_dbm()` returns -80 dBm when there is no "rssi"
-  sensor; the TVRX has none (UHD 3.15), so `RSSIPlausible` passes on a
-  made-up value and the CLAUDE.md pitfall is wrong.
+- `libgnuradio-atsc3` has unresolved `atsc3::av` symbols without
+  `atsc3_av` (no FFmpeg/GStreamer here): the Python module fails to
+  import; the block test compiles the block source in instead.
+- `bootstrap_detect` default threshold 0.7 vs the detector's 0.02 (~12
+  dB less sensitive); header/GRC docs predate 67c175c (need approval).
 - `main`/`develop` do not configure on this host (Boost 1.90 has no
   `boost_system`); verified by direct compiles.
 - The equalizer needs the Q30 registers (`cfg_min_mag_sq_q30`,
   `cfg_noise_q30`) software derives; the register map still lists
   NOISE_VARIANCE / MIN_CHANNEL_MAGNITUDE as Q1.15 (changing it needs
   approval; decide at the control-plane block, 9.15).
-- No production block yet selects the active window from the FFT bins or
-  buffers them until the estimate is ready (the bench uses a behavioural
-  buffer): integration work (9.16).
+- No production block selects the active window from the FFT bins or
+  buffers them for the estimate (bench uses a behavioural buffer): 9.16.
 - linear_interp formal needs ~21 min (yices) and a 4000 s limit; its
   proof is shrunk (6 carriers, 4-bit divider, always-ready handshake);
   3+ pilot lists, stalls and the flags are simulation-only.
@@ -87,8 +87,8 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   (or the CI container) pinned to `hdl/docs/toolchain.md` versions.
 - Before merging this branch: no `reuse lint` run yet (not installed).
 - N210 offline here (captures run on another host); hardware tests skip.
-- `config/hdl_register_map.json`: `angle_tbd` register format should
-  adopt CORDIC's Q1.15 turns-over-pi when the phase tracker is ported.
+- Register map `angle_tbd`: adopt CORDIC's Q1.15 turns-over-pi format
+  when the phase tracker is ported.
 - From plan 0-8: branch protection (manual); LDPC min-sum vectorization
   partial; end-to-end playback from a real capture never run.
 - ML multipath mitigation milestone not started (HISTORY.md archive).
