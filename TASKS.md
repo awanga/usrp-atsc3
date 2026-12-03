@@ -31,20 +31,20 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   guard intervals (lib, Atsc3Config, `cp_removal.v`, register map
   v0.2.0), rational resampler, DC-centred carrier mapping (A/322 8.3),
   pilot boosting +-1/A (lib and RTL, register map v0.4.0), preamble
-  layout + demodulator, QPSK labels (Table C.1.1, lib and RTL). Float
-  827/827 unit+integration on the old synthetic captures, fxp unit
-  769/769; with the 2026-11-27 captures integration is 16/20 (see Open).
+  layout + demodulator, QPSK labels (Table C.1.1, lib and RTL); docs
+  7af7544. Float 827/827 on the old synthetic captures, fxp unit 769/769;
+  integration 16/20 on the 2026-11-27 captures (see Open).
 - RTL done through 9.9 plus `cp_removal.v`; frame_sync/frame_correlator
   RTL deleted (6aedd94, register map v0.3.0). Stale against the golden
   model (bench fails visibly): `bootstrap_detector.v`.
 
 ## Next
 
-1. Receive-chain wiring: L1-Basic demap/decode (cells from
+1. Off-air recapture (another host), then rerun integration on it.
+2. Receive-chain wiring: L1-Basic demap/decode (cells from
    PreambleDemodulator, mode = preamble_structure % 5 + 1), L1-Detail,
-   data symbols/PLP cells, GR blocks. Docs (compliance.md, README) need
-   the carrier mapping, boosting, preamble and QPSK changes (approval).
-2. Then re-port bootstrap RTL, 9.10 de-interleavers, 9.11 LDPC, 9.12
+   data symbols/PLP cells, GR blocks.
+3. Then re-port bootstrap RTL, 9.10 de-interleavers, 9.11 LDPC, 9.12
    BCH, 9.13 L1 + config sequencer, 9.14 ALP, 9.15 AXI4-Lite, 9.16
    end-to-end, 9.17 throughput. Test bed: `hdl/docs/hg_xcku5p_testbed.md`.
 
@@ -55,14 +55,15 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
 - Not done in lib: CDL (inter-subframe HTI); nothing fills
   `Atsc3Config`; cell block r=0, time block CTI-only until the PLP chain;
   register map `c_source` cites removed `l1_decoder.h` (needs approval).
-- Captures (2e55e02, 2026-11-27 ch35/ch38) hold no ATSC 3.0: a CW tone
-  has 99.8% / 83% of the power, no 5.83 MHz band, no CP correlation, and
-  an A/321 symbol-0 matched filter (major 0, minors 0-7) peaks at <=0.09
-  over 10 s vs 0.32 for a -10 dB control. Their bootstrap annotations come
-  from `capture_iq.py`'s Schmidl-Cox check, which any tone passes. 4/20
-  integration tests fail (IqReplay detection/CFO/decode/FrameSync), and
-  `BootstrapDetectionOnCapture` passes on a tone false alarm (CFO = tone
-  mod 3 kHz). 2e55e02 tests double-add the chunk offset to `sample_index`.
+- Captures (2e55e02, 2026-11-27 ch35/ch38) hold no ATSC 3.0 (CW tones
+  of 99.8% / 83% of the power; `capture_iq.py --verify`: no bootstrap in
+  any minor version or orientation). Recapture with `capture_iq.py`
+  (542b788: --scan, --channel N, --verify); `test/captures/README.md`
+  still calls them broadcasts (update at recapture, needs approval).
+- `BootstrapDetector` locks onto CW tones (ch38 "pass"; a -333 kHz tone
+  made it miss every fixture bootstrap): needs line excision.
+- `hal/uhd_source.cc` inverts TVRX gain and caps it at 36.5 dB; UHD 3.15
+  `db_tvrx.cpp` gains are ordinary gains (UHF RF -8..43.8, IF -1.5..32.5).
 - `main`/`develop` do not configure on this host (Boost 1.90 has no
   `boost_system`); verified by direct compiles.
 - The equalizer needs the Q30 registers (`cfg_min_mag_sq_q30`,
@@ -84,8 +85,7 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   SymbiYosys 0.68 is a source install here. Needs an ubuntu-24.04 job
   (or the CI container) pinned to `hdl/docs/toolchain.md` versions.
 - Before merging this branch: no `reuse lint` run yet (not installed).
-- N210 offline and UHD images not downloaded (`uhd_images_downloader`);
-  hardware tests skip. CI float build only.
+- N210 offline here (captures run on another host); hardware tests skip.
 - `config/hdl_register_map.json`: `angle_tbd` register format should
   adopt CORDIC's Q1.15 turns-over-pi when the phase tracker is ported.
 - From plan 0-8: branch protection (manual GitHub setting); LDPC min-sum
