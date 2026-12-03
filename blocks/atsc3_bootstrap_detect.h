@@ -27,10 +27,10 @@ public:
      * \brief Create ATSC 3.0 bootstrap detector block
      * \param threshold Threshold on the detection metric M (0-1), which
      *        scales as (SNR / (1 + SNR))^4; 0.02 needs about -2 dB SNR
-     *        (default 0.7)
+     *        (default 0.02, as BootstrapConfig)
      * \return Shared pointer to new instance
      */
-    static sptr make(float threshold = 0.7f);
+    static sptr make(float threshold = 0.02f);
 
     /*!
      * \brief Get current coarse CFO estimate in Hz

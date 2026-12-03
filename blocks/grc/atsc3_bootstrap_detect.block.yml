@@ -10,7 +10,7 @@ parameters:
   - id: threshold
     label: Detection Threshold
     dtype: real
-    default: '0.7'
+    default: '0.02'
 
 inputs:
   - label: in

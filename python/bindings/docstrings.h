@@ -20,7 +20,7 @@ AXI4-S: TDATA=cf32 TVALID TREADY TLAST(frame)
 Create ATSC 3.0 bootstrap detector block
 
 Args:
-    threshold: Detection threshold (0.0-1.0, default 0.7)
+    threshold: Detection threshold (0.0-1.0, default 0.02)
 
 Returns:
     Shared pointer to new bootstrap_detect instance

@@ -257,7 +257,7 @@ blocks:
     comment: ''
     maxoutbuf: '0'
     minoutbuf: '0'
-    threshold: '0.7'
+    threshold: '0.02'
   states:
     bus_sink: false
     bus_source: false

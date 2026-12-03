@@ -16,7 +16,7 @@ void bind_bootstrap_detect(py::module_& m) {
                std::shared_ptr<gr::atsc3::bootstrap_detect>>(m, "bootstrap_detect",
                                                              DOC_BOOTSTRAP_DETECT)
 
-        .def(py::init(&gr::atsc3::bootstrap_detect::make), py::arg("threshold") = 0.7f,
+        .def(py::init(&gr::atsc3::bootstrap_detect::make), py::arg("threshold") = 0.02f,
              DOC_BOOTSTRAP_DETECT_MAKE)
 
         .def("get_cfo_hz", &gr::atsc3::bootstrap_detect::get_cfo_hz,
