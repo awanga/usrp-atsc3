@@ -33,6 +33,7 @@ enum class IQSourceError {
     kFileNotFound,
     kFileReadError,
     kEndOfFile,
+    kNotSupported,
 };
 
 // Convert error code to human-readable string
@@ -102,7 +103,8 @@ public:
     //--------------------------------------------------------------------------
 
     // Get received signal strength in dBm
-    // For hardware sources: reads from device RSSI register
+    // For hardware sources: the device's "rssi" sensor; NaN with
+    // kNotSupported when it has none (the TVRX has none in UHD 3.15)
     // For file sources: computes from signal power
     virtual double get_rssi_dbm() = 0;
 

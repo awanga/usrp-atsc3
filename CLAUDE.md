@@ -170,7 +170,7 @@ See `README.md §Signal Chain` for full detail with lib/ references.
 
 ## Common Pitfalls
 
-- TVRX RSSI register is read via UHD sensor API (`"rssi"`), not from baseband.
+- The TVRX has no RSSI sensor (UHD 3.15 `db_tvrx.cpp` registers none): `UHDSource::get_rssi_dbm()` returns NaN with `kNotSupported`. Measure level in dBFS from the samples.
 - The ATSC 3.0 bootstrap (A/321) always uses a 2048-point FFT at a fixed 6.144 MS/s (4.5 MHz), whatever the data FFT size and sample rate. Each symbol is 3072 samples (CAB for symbol 0, BCA after it). Do not use the L1 FFT size or the post-bootstrap sample rate for bootstrap correlation.
 - LDPC H matrices are stored sparse (row, col lists); do not expand to dense — will OOM for 64800-bit codewords.
 - GStreamer pipeline must be built on the main thread; FFmpeg decode workers can be threaded.

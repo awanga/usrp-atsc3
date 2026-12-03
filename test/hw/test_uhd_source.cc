@@ -101,28 +101,13 @@ TEST_F(UHDSourceHWTest, SampleRateSetting) {
     std::cout << "Sample rate: " << actual_rate / 1e6 << " MS/s" << std::endl;
 }
 
-// Test: RSSI reads plausible value
-TEST_F(UHDSourceHWTest, RSSIPlausible) {
-    // Configure device first
-    source_->set_frequency(kTestFreqHz);
-    source_->set_gain(kTestGainDb);
-    source_->set_sample_rate(kTestSampleRate);
-
-    // Read some samples to ensure device is streaming
-    std::vector<std::complex<float>> buf(1000);
-    source_->read(buf.data(), buf.size());
-
-    // Give device time to settle
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-
+// Test: the TVRX has no RSSI sensor (UHD 3.15 db_tvrx.cpp registers none),
+// so RSSI is NaN with kNotSupported, never a made-up level.
+TEST_F(UHDSourceHWTest, RssiNotReportedByTvrx) {
+    ASSERT_EQ(source_->set_frequency(kTestFreqHz), IQSourceError::kSuccess);
     double rssi = source_->get_rssi_dbm();
-    std::cout << "RSSI: " << rssi << " dBm" << std::endl;
-
-    // RSSI should be in a plausible range
-    // -120 dBm = very weak / noise floor
-    // -20 dBm = strong signal
-    EXPECT_GE(rssi, -120.0) << "RSSI too low - sensor may be broken";
-    EXPECT_LE(rssi, -10.0) << "RSSI too high - might indicate saturation";
+    EXPECT_TRUE(std::isnan(rssi)) << rssi;
+    EXPECT_EQ(source_->get_last_error(), IQSourceError::kNotSupported);
 }
 
 // Test: Basic streaming works

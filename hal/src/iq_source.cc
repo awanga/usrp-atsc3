@@ -34,6 +34,8 @@ const char* iq_source_error_string(IQSourceError err) {
             return "File read error";
         case IQSourceError::kEndOfFile:
             return "End of file";
+        case IQSourceError::kNotSupported:
+            return "Not supported by device";
         default:
             return "Unknown error";
     }

@@ -11,8 +11,10 @@
 
 #ifdef ATSC3_HAS_UHD
 
+#include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <limits>
 #include <thread>
 #include <uhd/usrp/multi_usrp.hpp>
 #include <uhd/utils/safe_main.hpp>
@@ -249,30 +251,22 @@ public:
 
     double get_rssi_dbm() override {
         if (!connected_) {
-            return -120.0;
+            last_error_ = IQSourceError::kDeviceNotFound;
+            return std::numeric_limits<double>::quiet_NaN();
         }
-
         try {
-            // Try to read RSSI sensor from TVRX daughterboard
-            // Sensor name varies by daughterboard
             std::vector<std::string> sensors = usrp_->get_rx_sensor_names();
-
-            for (const auto& sensor_name : sensors) {
-                if (sensor_name == "rssi" || sensor_name == "lo_locked") {
-                    if (sensor_name == "rssi") {
-                        uhd::sensor_value_t rssi = usrp_->get_rx_sensor("rssi");
-                        return rssi.to_real();
-                    }
-                }
+            if (std::find(sensors.begin(), sensors.end(), "rssi") == sensors.end()) {
+                last_error_ = IQSourceError::kNotSupported;
+                return std::numeric_limits<double>::quiet_NaN();
             }
-
-            // If no RSSI sensor, return a placeholder
-            // This is expected for some daughterboards
-            return -80.0;
-
+            double rssi = usrp_->get_rx_sensor("rssi").to_real();
+            last_error_ = IQSourceError::kSuccess;
+            return rssi;
         } catch (const uhd::exception& e) {
-            // RSSI sensor might not be available
-            return -80.0;
+            std::cerr << "UHD error reading RSSI: " << e.what() << std::endl;
+            last_error_ = IQSourceError::kDeviceError;
+            return std::numeric_limits<double>::quiet_NaN();
         }
     }
 
