@@ -2,220 +2,316 @@
 # SPDX-License-Identifier: MPL-2.0
 # SPDX-FileCopyrightText: 2026 Alfred Wanga
 """
-test_capture_bootstrap.py — Unit tests for capture_iq.py bootstrap detection
+test_capture_bootstrap.py — Unit tests for capture_iq.py (no hardware)
 
-Tests the Schmidl-Cox autocorrelation algorithm without hardware.
+Expected values come from the A/321 transmitter model in
+scripts/generate_synthetic_capture.py (written separately from
+capture_iq.py) and from the positions, CFO and orientation injected here.
+The UHD receive loop is exercised against a scripted fake streamer.
+
+Run: python3 -m pytest test/unit/test_capture_bootstrap.py
 """
 
+import json
 import sys
+import tempfile
+import types
 import unittest
 from pathlib import Path
 
 import numpy as np
 
-# Add apps directory to path
-sys.path.insert(0, str(Path(__file__).parent.parent.parent / "apps"))
+ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(ROOT / "apps"))
+sys.path.insert(0, str(ROOT / "scripts"))
 
-from capture_iq import (
-    detect_bootstrap,
-    validate_capture,
-    create_sigmf_meta,
-    BOOTSTRAP_FFT_SIZE,
-    BOOTSTRAP_SYNC_THRESHOLD,
-)
+import capture_iq  # noqa: E402
+import generate_synthetic_capture as tx  # noqa: E402
+
+FS = 12.5e6
 
 
-class TestBootstrapDetection(unittest.TestCase):
-    """Test bootstrap correlation detection."""
+def to_capture_rate(x6: np.ndarray) -> np.ndarray:
+    """Band-limited 6.144 -> 12.5 MS/s (exact ratio 3125/1536) by FFT zero-padding."""
+    pad = (-len(x6)) % 1536 + 2 * 1536
+    x = np.concatenate((np.zeros(1536, complex), x6, np.zeros(pad - 1536, complex)))
+    n_out = len(x) * 3125 // 1536
+    spec = np.fft.fft(x)
+    h = len(x) // 2
+    out = np.zeros(n_out, complex)
+    out[:h] = spec[:h]
+    out[-h:] = spec[-h:]
+    y = np.fft.ifft(out) * (n_out / len(x))
+    return y[3125:]  # 1536 input samples of lead-in = 3125 output samples
 
+
+def synth_capture(
+    starts, minor=0, snr_db=-6.0, cfo_hz=1300.0, tone_db=10.0, dur=0.6, seed=7
+):
+    """Noise + CW tone + full bootstraps (fields 0x08, 0x02, 0x25) at `starts`."""
+    rng = np.random.default_rng(seed)
+    n = int(dur * FS)
+    x = (rng.standard_normal(n) + 1j * rng.standard_normal(n)) / np.sqrt(2)
+    burst = to_capture_rate(
+        tx.bootstrap([0x08, 0x02, 0x25], seed=capture_iq.PN_SEEDS[0][minor])
+    )
+    burst *= np.sqrt(10 ** (snr_db / 10) / np.mean(np.abs(burst) ** 2))
+    for s in starts:
+        x[s : s + len(burst)] += burst
+    t = np.arange(n) / FS
+    x *= np.exp(2j * np.pi * cfo_hz * t)
+    x += np.sqrt(10 ** (tone_db / 10)) * np.exp(2j * np.pi * 1.0e6 * t)
+    return (0.03 * x).astype(np.complex64)
+
+
+class TestBootstrapReference(unittest.TestCase):
+    def test_symbol0_matches_independent_transmitter(self):
+        for minor in range(8):
+            ref = capture_iq.symbol0_waveform(6.144e6, 0, minor)
+            want = tx.bootstrap([0, 0, 0], seed=capture_iq.PN_SEEDS[0][minor])[:3072]
+            want = want / np.sqrt(np.mean(np.abs(want) ** 2))
+            self.assertLess(np.max(np.abs(ref - want)), 1e-8, f"minor {minor}")
+
+    def test_symbol0_occupies_1498_unit_carriers(self):
+        bins = capture_iq.symbol0_bins()
+        k = np.fft.fftfreq(2048, 1 / 2048)
+        active = np.abs(bins) > 0.5
+        self.assertEqual(active.sum(), 1498)
+        self.assertEqual(bins[0], 0)
+        self.assertTrue(np.all(np.abs(k[active]) <= 749))
+        self.assertTrue(np.allclose(np.abs(bins[active]), 1.0))
+
+    def test_symbol_length_scales_with_rate(self):
+        self.assertEqual(len(capture_iq.symbol0_waveform(FS)), 6250)
+
+
+class TestBootstrapSearch(unittest.TestCase):
+    STARTS = [100_003, 3_000_001, 6_000_017]
+
+    def check_found(self, res, version, inverted, cfo_hz):
+        bs = res["bootstrap"]
+        self.assertTrue(res["valid"], res["errors"])
+        self.assertEqual(bs["version"], version)
+        self.assertEqual(bs["inverted"], inverted)
+        self.assertEqual([d["sample_start"] for d in bs["detections"]], self.STARTS)
+        for d in bs["detections"]:
+            self.assertAlmostEqual(d["cfo_hz"], cfo_hz, delta=150.0)
+
+    def test_finds_every_bootstrap_under_a_strong_tone(self):
+        x = synth_capture(self.STARTS)
+        self.check_found(capture_iq.analyze_capture(x, FS, 3), "0.0", False, 1300.0)
+
+    def test_inverted_spectrum_is_found_and_flagged(self):
+        x = np.conj(synth_capture(self.STARTS))
+        self.check_found(capture_iq.analyze_capture(x, FS, 3), "0.0", True, -1300.0)
+
+    def test_other_minor_version_is_found(self):
+        x = synth_capture(self.STARTS, minor=3, cfo_hz=-700.0)
+        self.check_found(capture_iq.analyze_capture(x, FS, 3), "0.3", False, -700.0)
+
+    def test_noise_and_tone_alone_are_rejected(self):
+        res = capture_iq.analyze_capture(synth_capture([], tone_db=27.0), FS)
+        self.assertFalse(res["valid"])
+        self.assertEqual(res["bootstrap"]["detections"], [])
+        self.assertLess(res["bootstrap"]["max_metric"], 0.12)
+        self.assertTrue(any("no A/321 bootstrap" in e for e in res["errors"]))
+
+    def test_repetition_structure_without_the_sequence_is_rejected(self):
+        # CP + two identical halves passes a Schmidl-Cox test but is not a
+        # bootstrap.
+        rng = np.random.default_rng(3)
+        x = synth_capture([], tone_db=-30.0, dur=0.3)
+        half = (rng.standard_normal(2048) + 1j * rng.standard_normal(2048)) * 0.1
+        sym = np.concatenate((half[-1024:], half, half))
+        x[50_000 : 50_000 + len(sym)] += sym.astype(np.complex64)
+        res = capture_iq.analyze_capture(x, FS)
+        self.assertEqual(res["bootstrap"]["detections"], [])
+
+    def test_too_few_bootstraps_is_an_error(self):
+        x = synth_capture(self.STARTS[:1], dur=0.3)
+        res = capture_iq.analyze_capture(x, FS, min_bootstraps=2)
+        self.assertFalse(res["valid"])
+        self.assertTrue(any("need 2" in e for e in res["errors"]))
+
+    def test_clipping_is_an_error(self):
+        x = synth_capture(self.STARTS[:2], dur=0.3) * 40
+        x = (np.clip(x.real, -1, 1) + 1j * np.clip(x.imag, -1, 1)).astype(np.complex64)
+        res = capture_iq.analyze_capture(x, FS, min_bootstraps=1)
+        self.assertFalse(res["valid"])
+        self.assertTrue(any("clipping" in e for e in res["errors"]))
+
+
+class FakeStreamer:
+    """Scripted rx_streamer: packets of (count, time offset, error)."""
+
+    def __init__(self, uhd_ns, data, script, rate):
+        self.uhd = uhd_ns
+        self.data = data
+        self.script = list(script)
+        self.rate = rate
+        self.pos = 0
+        self.commands = []
+        self.stopped = False
+
+    def issue_stream_cmd(self, cmd):
+        self.commands.append(cmd.mode)
+        if cmd.mode == "stop":
+            self.stopped = True
+
+    def recv(self, buf, md, timeout):
+        if self.stopped or not self.script:
+            md.error_code = self.uhd.types.RXMetadataErrorCode.timeout
+            return 0
+        n, jump, err = self.script.pop(0)
+        md.error_code = err
+        if err != self.uhd.types.RXMetadataErrorCode.none:
+            return 0
+        md.has_time_spec = True
+        t = 100.0 + (self.pos + jump) / self.rate
+        md.time_spec = types.SimpleNamespace(get_real_secs=lambda t=t: t)
+        self.pos += jump
+        buf[0, :n] = self.data[self.pos : self.pos + n]
+        self.pos += n
+        return n
+
+
+def fake_uhd():
+    codes = types.SimpleNamespace(none=0, timeout=1, overflow=8)
+
+    class StreamCMD:
+        def __init__(self, mode):
+            self.mode = mode
+            self.stream_now = False
+
+    class RXMetadata:
+        error_code = 0
+        has_time_spec = False
+        time_spec = None
+
+    t = types.SimpleNamespace(
+        StreamCMD=StreamCMD,
+        StreamMode=types.SimpleNamespace(start_cont="start", stop_cont="stop"),
+        RXMetadata=RXMetadata,
+        RXMetadataErrorCode=codes,
+    )
+    return types.SimpleNamespace(types=t)
+
+
+class TestStreamSamples(unittest.TestCase):
     def setUp(self):
-        """Set up test parameters."""
-        self.sample_rate = 12.5e6
-        self.fft_size = BOOTSTRAP_FFT_SIZE
+        self.saved = capture_iq.uhd
+        capture_iq.uhd = fake_uhd()
+        self.data = (np.arange(10_000) * (1 + 1j)).astype(np.complex64)
 
-    def generate_bootstrap_signal(self, num_samples: int, snr_db: float = 20) -> np.ndarray:
-        """
-        Generate synthetic bootstrap-like signal.
+    def tearDown(self):
+        capture_iq.uhd = self.saved
 
-        Creates repeated OFDM symbol structure similar to ATSC 3.0 bootstrap.
-        """
-        # Generate random OFDM symbol (one half)
-        half_symbol = np.random.randn(self.fft_size // 2) + \
-                      1j * np.random.randn(self.fft_size // 2)
-        half_symbol = half_symbol.astype(np.complex64)
+    def stream(self, script, n=5000, skip=1234):
+        s = FakeStreamer(capture_iq.uhd, self.data, script, 1e6)
+        return s, capture_iq.stream_samples(s, n, skip, 1e6, chunk=4096)
 
-        # Create bootstrap: repeated halves
-        bootstrap = np.concatenate([half_symbol, half_symbol])
+    def test_contiguous_samples_after_the_settle_skip(self):
+        s, (out, t0) = self.stream([(4096, 0, 0), (4096, 0, 0)])
+        np.testing.assert_array_equal(out, self.data[1234:6234])
+        self.assertAlmostEqual(t0, 100.0 + 1234 / 1e6, places=9)
+        self.assertEqual(s.commands, ["start", "stop"])
 
-        # Add cyclic prefix
-        cp_len = self.fft_size // 4
-        cp = bootstrap[-cp_len:]
-        bootstrap_with_cp = np.concatenate([cp, bootstrap])
+    def test_overflow_rejects_the_capture(self):
+        with self.assertRaisesRegex(capture_iq.CaptureError, "overflow"):
+            self.stream([(4096, 0, 0), (0, 0, 8)])
 
-        # Extend to requested length
-        samples = np.zeros(num_samples, dtype=np.complex64)
-        offset = 1000  # Some offset from start
-        end = min(offset + len(bootstrap_with_cp), num_samples)
-        samples[offset:end] = bootstrap_with_cp[:end-offset]
+    def test_time_gap_rejects_the_capture(self):
+        with self.assertRaisesRegex(capture_iq.CaptureError, "gap of 7"):
+            self.stream([(3000, 0, 0), (3000, 7, 0)])
 
-        # Add noise
-        noise_power = 10 ** (-snr_db / 10)
-        noise = np.sqrt(noise_power / 2) * (
-            np.random.randn(num_samples) + 1j * np.random.randn(num_samples)
+
+class FakeUSRP:
+    info = {"mboard": "N210r4", "dboard": "TVRX", "uhd_version": "3.15.0"}
+
+    def __init__(self, samples):
+        self.samples = samples
+
+    def configure(self, freq_hz, rate, gain):
+        return {
+            "rate": FS,
+            "freq": freq_hz,
+            "gain": gain,
+            "rf_freq": freq_hz + 43.75e6,
+            "dsp_freq": -43.75e6,
+        }
+
+    def capture(self, num_samples, settle_s, rate, retries=2):
+        return self.samples[:num_samples].copy(), 100.0
+
+
+class TestCaptureMode(unittest.TestCase):
+    STARTS = [200_011, 4_100_007]
+
+    def run_capture(self, samples, out):
+        ns = types.SimpleNamespace(
+            validate_only=False,
+            search=2.5,
+            duration=len(samples) / FS,
+            settle=1.0,
+            retries=0,
+            min_bootstraps=2,
+            all_minors=False,
+            force=False,
+            output=str(out),
+            output_dir=".",
+            rate=FS,
+            gain=30.0,
         )
-        samples = (samples + noise).astype(np.complex64)
+        return capture_iq.capture_mode(FakeUSRP(samples), ns, 599e6, 35)
 
-        return samples
+    def test_inverted_capture_is_saved_upright_with_annotations(self):
+        x = np.conj(synth_capture(self.STARTS, dur=0.5, cfo_hz=900.0))
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "cap"
+            self.assertEqual(self.run_capture(x, out), 0)
+            saved = np.fromfile(out.with_suffix(".sigmf-data"), dtype=np.complex64)
+            np.testing.assert_array_equal(saved, np.conj(x))
+            meta = json.loads(out.with_suffix(".sigmf-meta").read_text())
+        g = meta["global"]
+        self.assertTrue(g["atsc3:spectrum_inverted_corrected"])
+        self.assertTrue(g["atsc3:validation"]["valid"])
+        self.assertEqual(g["core:sample_rate"], FS)
+        ann = meta["annotations"]
+        self.assertEqual([a["core:sample_start"] for a in ann], self.STARTS)
+        for a in ann:
+            self.assertAlmostEqual(a["atsc3:cfo_hz"], 900.0, delta=150.0)
+            self.assertEqual(a["core:sample_count"], 6250)
 
-    def test_detect_bootstrap_clean_signal(self):
-        """Test bootstrap detection with clean signal."""
-        samples = self.generate_bootstrap_signal(50000, snr_db=30)
-
-        result = detect_bootstrap(samples, self.sample_rate)
-
-        self.assertTrue(result["detected"])
-        self.assertGreater(result["correlation"], BOOTSTRAP_SYNC_THRESHOLD)
-        self.assertGreater(result["offset"], 0)
-
-    def test_detect_bootstrap_moderate_snr(self):
-        """Test bootstrap detection at moderate SNR."""
-        samples = self.generate_bootstrap_signal(50000, snr_db=10)
-
-        result = detect_bootstrap(samples, self.sample_rate)
-
-        self.assertTrue(result["detected"])
-        self.assertGreater(result["correlation"], BOOTSTRAP_SYNC_THRESHOLD)
-
-    def test_detect_bootstrap_low_snr(self):
-        """Test bootstrap detection fails at very low SNR."""
-        samples = self.generate_bootstrap_signal(50000, snr_db=-5)
-
-        result = detect_bootstrap(samples, self.sample_rate)
-
-        # Should not detect at very low SNR
-        self.assertFalse(result["detected"])
-
-    def test_detect_bootstrap_pure_noise(self):
-        """Test bootstrap detection with pure noise."""
-        samples = (np.random.randn(50000) + 1j * np.random.randn(50000)).astype(np.complex64)
-
-        result = detect_bootstrap(samples, self.sample_rate)
-
-        self.assertFalse(result["detected"])
-        self.assertLess(result["correlation"], BOOTSTRAP_SYNC_THRESHOLD)
-
-    def test_detect_bootstrap_short_buffer(self):
-        """Test bootstrap detection with too-short buffer."""
-        samples = np.zeros(100, dtype=np.complex64)
-
-        result = detect_bootstrap(samples, self.sample_rate)
-
-        self.assertFalse(result["detected"])
-        self.assertEqual(result["correlation"], 0.0)
-
-    def test_detect_bootstrap_cfo_estimate(self):
-        """Test CFO estimation from bootstrap."""
-        samples = self.generate_bootstrap_signal(50000, snr_db=30)
-
-        result = detect_bootstrap(samples, self.sample_rate)
-
-        self.assertTrue(result["detected"])
-        # CFO can vary due to random signal generation, just verify it's computed
-        self.assertIsInstance(result["cfo_hz"], float)
+    def test_capture_without_bootstrap_is_not_saved(self):
+        x = synth_capture([], dur=0.3)
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "cap"
+            self.assertEqual(self.run_capture(x, out), 2)
+            self.assertFalse(out.with_suffix(".sigmf-data").exists())
 
 
-class TestValidateCapture(unittest.TestCase):
-    """Test capture validation."""
+class TestSigMF(unittest.TestCase):
+    def test_lfs_pointer_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            data = Path(d) / "x.sigmf-data"
+            data.write_text("version https://git-lfs.github.com/spec/v1\n")
+            data.with_suffix(".sigmf-meta").write_text(
+                json.dumps(
+                    {"global": {"core:datatype": "cf32_le", "core:sample_rate": FS}}
+                )
+            )
+            with self.assertRaisesRegex(ValueError, "git-lfs pointer"):
+                capture_iq.load_sigmf(str(data))
 
-    def setUp(self):
-        self.sample_rate = 12.5e6
-
-    def generate_valid_capture(self, duration_sec: float = 0.1) -> np.ndarray:
-        """Generate a capture that should pass validation."""
-        num_samples = int(duration_sec * self.sample_rate)
-
-        # Generate OFDM-like signal with bootstrap
-        half_symbol = np.random.randn(BOOTSTRAP_FFT_SIZE // 2) + \
-                      1j * np.random.randn(BOOTSTRAP_FFT_SIZE // 2)
-        bootstrap = np.concatenate([half_symbol, half_symbol])
-
-        samples = np.zeros(num_samples, dtype=np.complex64)
-        samples[:len(bootstrap)] = bootstrap
-
-        # Fill rest with random OFDM-like content
-        for i in range(len(bootstrap), num_samples, 8192):
-            end = min(i + 8192, num_samples)
-            samples[i:end] = (np.random.randn(end-i) + 1j * np.random.randn(end-i)) * 0.5
-
-        return samples.astype(np.complex64)
-
-    def test_validate_good_capture(self):
-        """Test validation passes for good capture."""
-        samples = self.generate_valid_capture(0.5)
-
-        result = validate_capture(samples, self.sample_rate)
-
-        self.assertTrue(result["bootstrap"]["detected"])
-        self.assertGreater(result["power_dbfs"], -60)
-
-    def test_validate_short_capture(self):
-        """Test validation fails for too-short capture."""
-        samples = np.zeros(1000, dtype=np.complex64)
-
-        result = validate_capture(samples, self.sample_rate)
-
-        self.assertFalse(result["valid"])
-        self.assertIn("too short", result["errors"][0].lower())
-
-    def test_validate_noise_only(self):
-        """Test validation fails for noise-only capture."""
-        num_samples = int(0.1 * self.sample_rate)
-        samples = (np.random.randn(num_samples) + 1j * np.random.randn(num_samples)).astype(np.complex64) * 0.01
-
-        result = validate_capture(samples, self.sample_rate)
-
-        self.assertFalse(result["valid"])
-
-
-class TestSigMFMetadata(unittest.TestCase):
-    """Test SigMF metadata generation."""
-
-    def test_create_basic_metadata(self):
-        """Test basic metadata creation."""
-        meta = create_sigmf_meta(
-            freq_hz=557e6,
-            sample_rate=12.5e6,
-            gain_db=30.0,
-            num_samples=12500000,
-            channel=28
-        )
-
-        self.assertEqual(meta["global"]["core:datatype"], "cf32_le")
-        self.assertEqual(meta["global"]["core:sample_rate"], 12.5e6)
-        self.assertEqual(meta["global"]["atsc3:channel"], 28)
-        self.assertEqual(meta["captures"][0]["core:frequency"], 557e6)
-        self.assertEqual(meta["global"]["uhd:gain_db"], 30.0)
-
-    def test_create_metadata_with_annotations(self):
-        """Test metadata with annotations."""
-        annotations = [
-            {
-                "core:sample_start": 1000,
-                "core:sample_count": 4096,
-                "core:description": "Bootstrap"
-            }
-        ]
-
-        meta = create_sigmf_meta(
-            freq_hz=557e6,
-            sample_rate=12.5e6,
-            gain_db=30.0,
-            num_samples=1000000,
-            annotations=annotations
-        )
-
-        self.assertEqual(len(meta["annotations"]), 1)
-        self.assertEqual(meta["annotations"][0]["core:sample_start"], 1000)
+    def test_channel_plan(self):
+        plan = capture_iq.CHANNEL_PLAN
+        self.assertEqual(plan[2], 57e6)
+        self.assertEqual(plan[6], 85e6)
+        self.assertEqual(plan[7], 177e6)
+        self.assertEqual(plan[13], 213e6)
+        self.assertEqual(plan[14], 473e6)
+        self.assertEqual(plan[35], 599e6)
+        self.assertNotIn(37, plan)
 
 
 if __name__ == "__main__":
