@@ -33,20 +33,22 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   pilot boosting +-1/A (lib and RTL, register map v0.4.0), preamble
   layout + demodulator, QPSK labels (Table C.1.1, lib and RTL); docs
   7af7544. Float 827/827 on the old synthetic captures, fxp unit 769/769;
-  integration 16/20 on the 2026-11-27 captures (see Open).
+  integration 15/20 on the 2026-11-27 captures (see Open). `LineExcisor`
+  before bootstrap detect/decode (70d2dcf); TVRX gain fix (d7ba6b0).
 - RTL done through 9.9 plus `cp_removal.v`; frame_sync/frame_correlator
   RTL deleted (6aedd94, register map v0.3.0). Stale against the golden
   model (bench fails visibly): `bootstrap_detector.v`.
 
 ## Next
 
-1. Off-air recapture (another host), then rerun integration on it.
+1. Off-air recapture (another host; also `ctest -L hw` there for the
+   gain fix), then rerun integration on it.
 2. Receive-chain wiring: L1-Basic demap/decode (cells from
    PreambleDemodulator, mode = preamble_structure % 5 + 1), L1-Detail,
    data symbols/PLP cells, GR blocks.
-3. Then re-port bootstrap RTL, 9.10 de-interleavers, 9.11 LDPC, 9.12
-   BCH, 9.13 L1 + config sequencer, 9.14 ALP, 9.15 AXI4-Lite, 9.16
-   end-to-end, 9.17 throughput. Test bed: `hdl/docs/hg_xcku5p_testbed.md`.
+3. Then re-port bootstrap RTL (with `LineExcisor`), 9.10 de-interleavers,
+   9.11 LDPC, 9.12 BCH, 9.13 L1 + config sequencer, 9.14 ALP, 9.15
+   AXI4-Lite, 9.16 end-to-end, 9.17 throughput. Test bed: `hdl/docs/hg_xcku5p_testbed.md`.
 
 ## Open
 
@@ -55,15 +57,15 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
 - Not done in lib: CDL (inter-subframe HTI); nothing fills
   `Atsc3Config`; cell block r=0, time block CTI-only until the PLP chain;
   register map `c_source` cites removed `l1_decoder.h` (needs approval).
-- Captures (2e55e02, 2026-11-27 ch35/ch38) hold no ATSC 3.0 (CW tones
-  of 99.8% / 83% of the power; `capture_iq.py --verify`: no bootstrap in
-  any minor version or orientation). Recapture with `capture_iq.py`
-  (542b788: --scan, --channel N, --verify); `test/captures/README.md`
-  still calls them broadcasts (update at recapture, needs approval).
-- `BootstrapDetector` locks onto CW tones (ch38 "pass"; a -333 kHz tone
-  made it miss every fixture bootstrap): needs line excision.
-- `hal/uhd_source.cc` inverts TVRX gain and caps it at 36.5 dB; UHD 3.15
-  `db_tvrx.cpp` gains are ordinary gains (UHF RF -8..43.8, IF -1.5..32.5).
+- Captures (2e55e02, 2026-11-27 ch35/ch38) hold no ATSC 3.0 (CW tones,
+  no bootstrap per `capture_iq.py --verify`). Recapture with
+  `capture_iq.py`/`scanner.py`; `test/captures/README.md` still calls
+  them broadcasts (update at recapture, needs approval).
+- GR `bootstrap_detect` block: no `LineExcisor`, re-runs unconsumed
+  input through the detector, tags `sample_index` as a relative offset.
+- `UHDSource::get_rssi_dbm()` returns -80 dBm when there is no "rssi"
+  sensor; the TVRX has none (UHD 3.15), so `RSSIPlausible` passes on a
+  made-up value and the CLAUDE.md pitfall is wrong.
 - `main`/`develop` do not configure on this host (Boost 1.90 has no
   `boost_system`); verified by direct compiles.
 - The equalizer needs the Q30 registers (`cfg_min_mag_sq_q30`,
@@ -79,8 +81,7 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
 - Throughput (9.17): freq_correction 18 cycles/sample, FFT ~192.5k
   cycles per 8K symbol vs a ~16 cycles/sample budget at 100 MHz;
   `ofdm_frontend_tb` `realtime_budget_8k` is an expected failure.
-- Formal harnesses other than pilot_extractor have not been re-timed
-  with yices (qualified 2026-10-02; z3 stays their default).
+- Formal harnesses other than pilot_extractor not re-timed with yices.
 - CI runs no HDL: `ci.yml` is ubuntu-22.04 (older Verilator/Yosys) and
   SymbiYosys 0.68 is a source install here. Needs an ubuntu-24.04 job
   (or the CI container) pinned to `hdl/docs/toolchain.md` versions.
@@ -88,9 +89,8 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
 - N210 offline here (captures run on another host); hardware tests skip.
 - `config/hdl_register_map.json`: `angle_tbd` register format should
   adopt CORDIC's Q1.15 turns-over-pi when the phase tracker is ported.
-- From plan 0-8: branch protection (manual GitHub setting); LDPC min-sum
-  vectorization partial; end-to-end playback from a real capture never
-  run.
+- From plan 0-8: branch protection (manual); LDPC min-sum vectorization
+  partial; end-to-end playback from a real capture never run.
 - ML multipath mitigation milestone not started (HISTORY.md archive).
 - Dependency licenses (copyleft *): GNU Radio* GPL-3.0, UHD* GPL-3.0,
   FFTW3* GPL-2.0+ (optional), FFmpeg* LGPL-2.1+, GStreamer* LGPL-2.1+,
