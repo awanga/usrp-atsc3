@@ -158,12 +158,13 @@ RF In (6 MHz channel)
 └──────┬───────────┘
        ▼
 ┌──────────────────┐   lib/ofdm/cp_removal, fft_engine
-│  GI removal, FFT │   A/322 Table 8.9 guard intervals; 8K/16K/32K
+│  GI removal, FFT │   A/322 Table 8.9 guard intervals; 8K/16K/32K;
+│                  │   DC-centred bins (A/322 8.3)
 └──────┬───────────┘
        ▼
 ┌──────────────────┐   lib/ofdm/pilot_extractor, lib/channel/
-│ Channel estimate │   scattered/continual/edge pilots; LS + Wiener
-│ + equalize       │   interpolation; single-tap equalizer
+│ Channel estimate │   scattered/continual/edge pilots, boosted
+│ + equalize       │   (+-1/A); LS + Wiener; single-tap equalizer
 └──────┬───────────┘
        ▼
 ┌──────────────────┐   lib/ofdm/freq_deinterleaver
@@ -208,8 +209,11 @@ L1-Detail (variable), each protected by BCH + LDPC with shortening and
 puncturing (A/322 Section 6.5). Their fields (A/322 Sections 9.2, 9.3)
 configure everything after the preamble: frame length, subframes, FFT
 size, guard interval, pilots, and per-PLP modulation, code rate and time
-interleaving. `lib/framing/l1_fec` and `l1_signaling` implement both;
-nothing yet feeds them preamble cells or applies their output.
+interleaving. `lib/framing/preamble_demod` turns the preamble symbols'
+FFT bins into L1 cells (A/322 7.2.5, 8.1); `lib/framing/l1_fec` and
+`l1_signaling` decode and parse L1-Basic and L1-Detail. Demapping the
+preamble cells into those decoders, and applying their output, is not
+wired yet.
 
 ---
 
@@ -264,14 +268,18 @@ Concrete implementations:
   pattern from L1).
 - `fft_engine` — FFTW3f when available, else a built-in radix-2 FFT
   (`-DATSC3_USE_FFTW=OFF` forces it); 2048 (bootstrap), 8192, 16384 and
-  32768 point transforms.
+  32768 point transforms; optional DC-centred output order (carrier k at
+  bin first_carrier_bin + k, A/322 8.3).
   In `FIXED_POINT` mode, uses fixed-point Cooley-Tukey reference implementation
   for numerical equivalence testing against RTL.
 - `pilot_extractor` — Extracts scattered pilots (SP), continual pilots (CP),
   and edge pilots per ATSC A/322 §8.1, Annex D (continual) and Annex E
   (sixteen scattered patterns SP3_2 to SP32_4), with carrier reduction.
+  Pilot references are the boosted +-1/A of A/322 Tables 8.5 (continual,
+  edge) and 9.16 (scattered, L1D_scattered_pilot_boost).
 - `constellation_demapper` — Produces soft LLRs; includes NUC lookup tables
-  for all defined constellations (NUC tables generated from A/322 Annex C).
+  for all defined constellations (NUC tables generated from A/322 Annex C);
+  QPSK bit labels per A/322 Table C.1.1.
 - `freq_deinterleaver`, `time_deinterleaver`, `cell_deinterleaver` —
   Inverses of the A/322 frequency interleaver (7.3), CTI and HTI time
   interleavers (7.1.4, 7.1.5; no inter-subframe CDL yet) and cell
@@ -296,6 +304,9 @@ Concrete implementations:
 
 ### `lib/framing/` — Transport Framing
 
+- `preamble_demod` — Preamble symbols to L1 cells: carrier selection,
+  preamble and continual pilot channel estimate, equalization, frequency
+  de-interleaving (A/322 7.2.5, 7.3, 8.1).
 - `l1_fec` — L1-Basic and L1-Detail FEC decoding (A/322 6.5).
 - `l1_signaling` — L1-Basic and L1-Detail field parsing (A/322 9.2, 9.3).
 - `baseband_packet` — Baseband packet descrambling and header parsing
