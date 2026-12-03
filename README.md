@@ -344,8 +344,13 @@ in each block's header as:
 
 - `atsc3_rx.grc` — GRC flowgraph; USRP source → full decode pipeline → metrics
   display. Parameters: center frequency, gain.
-- `scanner.py` — CLI channel scanner; sweeps ATSC 3.0 channel plan, reports
-  signal strength, lock status, and detected services per channel.
+- `scanner.py` — CLI channel scanner; tunes each channel of
+  `config/channel_plan_us.json` and reports whether an A/321 bootstrap is
+  present (matched filter shared with `capture_iq.py`), with level, bootstrap
+  SNR, CFO and occupied bandwidth. L1, services and MER are not measured
+  until the receive chain is wired.
+- `capture_iq.py` — Captures verified SigMF fixtures for the replay tests
+  (`--scan`, `--channel N`, `--verify FILE`).
 - `metrics_server.py` — Lightweight HTTP server exposing JSON metrics endpoint
   for dashboard integration.
 
@@ -430,7 +435,7 @@ python3 apps/atsc3_rx.py --freq 557e6 --gain 30
 ### Scan for Channels
 
 ```bash
-# Full UHF scan (channels 14–51)
+# UHF scan (channels 14–36; --include-repacked adds 38–51)
 python3 apps/scanner.py --band uhf
 
 # Single channel probe
@@ -440,7 +445,8 @@ python3 apps/scanner.py --channel 28
 python3 apps/scanner.py --band uhf --format json > channels.json
 ```
 
-Scanner output columns: Channel | Frequency | RSSI (dBm) | Lock | MER (dB) | Services
+Scanner output columns: Channel | Frequency | Level (dBFS) | ATSC 3.0 |
+Bootstraps | Version | Metric | SNR (dB) | CFO (Hz) | Occupied (MHz) | Notes
 
 ### Run Tests
 
