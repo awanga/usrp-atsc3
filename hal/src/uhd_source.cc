@@ -24,15 +24,11 @@ namespace hal {
 // TVRX daughterboard specifications
 constexpr double kTvrxMinFreqHz = 50e6;
 constexpr double kTvrxMaxFreqHz = 860e6;
-constexpr double kTvrxMinGainDb = 0.0;
-constexpr double kTvrxMaxGainDb = 36.5;
 
-// TVRX gain model: The UHD "gain" parameter controls an IF attenuator.
-// UHD gain 0 dB = no attenuation = maximum signal power
-// UHD gain 36.5 dB = max attenuation = minimum signal power
-// We invert this so user-facing gain follows normal semantics:
-// User gain 0 dB = minimum signal, user gain 36.5 dB = maximum signal
-constexpr bool kTvrxGainInverted = true;
+// Gain is UHD's total RX gain, passed through unchanged. UHD 3.15
+// db_tvrx.cpp maps each stage's gain in dB to a rising AGC voltage, so
+// higher gain means more signal: RF -13.3..50.3 dB (band dependent) plus
+// IF -1.5..32.5 dB. The range is read from the device, not assumed.
 
 // N210 over GigE maximum sustainable sample rate
 constexpr double kN210MaxSampleRate = 25e6;
@@ -71,13 +67,8 @@ public:
             usrp_->set_rx_rate(sample_rate_);
             usrp_->set_rx_freq(frequency_);
 
-            // Apply gain inversion for initial gain setting
-            // User gain 30 dB -> UHD gain (max - 30) for TVRX
-            double initial_uhd_gain = gain_;
-            if (kTvrxGainInverted) {
-                initial_uhd_gain = actual_max_gain_ - gain_;
-            }
-            usrp_->set_rx_gain(initial_uhd_gain);
+            usrp_->set_rx_gain(gain_);
+            gain_ = usrp_->get_rx_gain();
 
             // Set up streaming
             setup_streaming();
@@ -148,38 +139,14 @@ public:
             return last_error_;
         }
 
-        // Clamp user-facing gain to TVRX range with warning
-        double clamped_gain = db;
-        if (db < kTvrxMinGainDb) {
-            std::cerr << "Warning: Gain " << db << " dB clamped to " << kTvrxMinGainDb
-                      << " dB (TVRX minimum)" << std::endl;
-            clamped_gain = kTvrxMinGainDb;
-        } else if (db > kTvrxMaxGainDb) {
-            std::cerr << "Warning: Gain " << db << " dB clamped to " << kTvrxMaxGainDb
-                      << " dB (TVRX maximum)" << std::endl;
-            clamped_gain = kTvrxMaxGainDb;
-        }
-
-        // Also check device's actual range
-        clamped_gain = std::max(clamped_gain, actual_min_gain_);
-        clamped_gain = std::min(clamped_gain, actual_max_gain_);
-
-        // TVRX gain inversion: user gain is inverted before setting UHD gain.
-        // User high gain -> low UHD attenuation -> more signal
-        double uhd_gain = clamped_gain;
-        if (kTvrxGainInverted) {
-            uhd_gain = actual_max_gain_ - clamped_gain;
+        if (db < actual_min_gain_ || db > actual_max_gain_) {
+            last_error_ = IQSourceError::kGainOutOfRange;
+            return last_error_;
         }
 
         try {
-            usrp_->set_rx_gain(uhd_gain);
-            // Store user-facing gain (not the inverted UHD value)
-            double actual_uhd_gain = usrp_->get_rx_gain();
-            if (kTvrxGainInverted) {
-                gain_ = actual_max_gain_ - actual_uhd_gain;
-            } else {
-                gain_ = actual_uhd_gain;
-            }
+            usrp_->set_rx_gain(db);
+            gain_ = usrp_->get_rx_gain();
             last_error_ = IQSourceError::kSuccess;
         } catch (const uhd::exception& e) {
             std::cerr << "UHD error setting gain: " << e.what() << std::endl;
@@ -364,8 +331,8 @@ private:
 
     double actual_min_freq_ = kTvrxMinFreqHz;
     double actual_max_freq_ = kTvrxMaxFreqHz;
-    double actual_min_gain_ = kTvrxMinGainDb;
-    double actual_max_gain_ = kTvrxMaxGainDb;
+    double actual_min_gain_ = 0.0;
+    double actual_max_gain_ = 0.0;
 
     uhd::usrp::multi_usrp::sptr usrp_;
     uhd::rx_streamer::sptr rx_stream_;

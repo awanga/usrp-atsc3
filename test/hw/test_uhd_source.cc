@@ -81,6 +81,15 @@ TEST_F(UHDSourceHWTest, GainSetting) {
     std::cout << "Gain set to: " << actual_gain << " dB" << std::endl;
 }
 
+// Test: Gain outside the device range is rejected, not clamped
+TEST_F(UHDSourceHWTest, GainOutOfRangeRejected) {
+    ASSERT_EQ(source_->set_gain(kTestGainDb), IQSourceError::kSuccess);
+    double before = source_->get_gain();
+    EXPECT_EQ(source_->set_gain(source_->get_max_gain() + 1.0), IQSourceError::kGainOutOfRange);
+    EXPECT_EQ(source_->set_gain(source_->get_min_gain() - 1.0), IQSourceError::kGainOutOfRange);
+    EXPECT_DOUBLE_EQ(source_->get_gain(), before);
+}
+
 // Test: Sample rate configuration
 TEST_F(UHDSourceHWTest, SampleRateSetting) {
     auto err = source_->set_sample_rate(kTestSampleRate);
@@ -138,15 +147,13 @@ TEST_F(UHDSourceHWTest, BasicStreaming) {
 
 // Test: Noise floor measurement (no antenna / terminated)
 TEST_F(UHDSourceHWTest, NoiseFloorMeasurement) {
-    // Configure at minimum gain for noise floor measurement.
-    // Note: With the TVRX gain inversion, 0 dB user gain means maximum
-    // attenuation (minimum signal). This measures the receiver's minimum
-    // signal level, which includes:
+    // Configure at minimum gain for noise floor measurement. This measures
+    // the receiver's minimum signal level, which includes:
     // - Internal noise floor
     // - Environmental RF interference
     // - Any broadcast signals at the test frequency
     source_->set_frequency(kTestFreqHz);
-    source_->set_gain(0.0);  // Minimum gain (maximum attenuation with TVRX)
+    ASSERT_EQ(source_->set_gain(source_->get_min_gain()), IQSourceError::kSuccess);
     source_->set_sample_rate(kTestSampleRate);
 
     // Capture samples
@@ -162,7 +169,7 @@ TEST_F(UHDSourceHWTest, NoiseFloorMeasurement) {
     double avg_power = sum_power / received;
     double power_dbfs = 10.0 * std::log10(avg_power + 1e-20);
 
-    std::cout << "Noise floor at 0 dB gain: " << power_dbfs << " dBFS" << std::endl;
+    std::cout << "Noise floor at minimum gain: " << power_dbfs << " dBFS" << std::endl;
 
     // The noise floor at minimum gain should be below full scale.
     // In ideal conditions (terminated input, quiet RF environment), expect < -30 dBFS.
@@ -226,7 +233,7 @@ TEST_F(UHDSourceHWTest, GainAffectsPower) {
     std::vector<std::complex<float>> buf(kTestSamples);
 
     // Measure at low gain
-    source_->set_gain(low_gain);
+    ASSERT_EQ(source_->set_gain(low_gain), IQSourceError::kSuccess);
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     size_t n1 = source_->read(buf.data(), buf.size());
 
@@ -237,7 +244,7 @@ TEST_F(UHDSourceHWTest, GainAffectsPower) {
     double power_low = 10.0 * std::log10(sum1 / n1 + 1e-20);
 
     // Measure at high gain
-    source_->set_gain(high_gain);
+    ASSERT_EQ(source_->set_gain(high_gain), IQSourceError::kSuccess);
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     size_t n2 = source_->read(buf.data(), buf.size());
 
@@ -252,10 +259,9 @@ TEST_F(UHDSourceHWTest, GainAffectsPower) {
     std::cout << "Power at " << high_gain << " dB gain: " << power_high << " dBFS" << std::endl;
     std::cout << "Power difference: " << gain_diff << " dB (expected positive)" << std::endl;
 
-    // Power should increase with gain (monotonicity check).
-    // The TVRX uses an IF attenuator that UHD exposes as "gain", so we invert
-    // in software to provide normal gain semantics. This test verifies the
-    // inversion is working: higher user gain should give higher power.
+    // Power should increase with gain (monotonicity check): UHD 3.15
+    // db_tvrx.cpp maps higher RF/IF gain to more signal, and UHDSource
+    // passes the gain through unchanged.
     //
     // Note: In real-world conditions, the exact relationship depends on:
     // - Environmental noise floor
@@ -295,10 +301,10 @@ TEST_F(UHDSourceHWTest, GainRangeQueries) {
 
     std::cout << "Gain range: " << min_gain << " - " << max_gain << " dB" << std::endl;
 
-    // TVRX daughterboard supports 0-36.5 dB gain range
-    // Allow some tolerance for different hardware revisions
-    EXPECT_LE(min_gain, 5.0);
-    EXPECT_GE(max_gain, 30.0);  // TVRX max is ~36.5 dB
+    // UHD 3.15 db_tvrx.cpp: RF -13.3..50.3 dB (lowest/highest over its
+    // three bands) plus IF -1.5..32.5 dB; the N210 adds no RX gain stage.
+    EXPECT_NEAR(min_gain, -13.3 - 1.5, 0.1);
+    EXPECT_NEAR(max_gain, 50.3 + 32.5, 0.1);
 }
 
 // Test: Sample rate range queries

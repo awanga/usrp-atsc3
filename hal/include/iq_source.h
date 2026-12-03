@@ -67,7 +67,8 @@ public:
 
     // Set gain in dB
     // Returns error if gain is outside device range
-    // Note: TVRX gain range is 0-36.5 dB
+    // UHDSource: UHD total RX gain; TVRX range per UHD 3.15 is about
+    // -14.8..82.8 dB (RF + IF stages), see get_min_gain()/get_max_gain()
     virtual IQSourceError set_gain(double db) = 0;
 
     // Get current gain in dB
