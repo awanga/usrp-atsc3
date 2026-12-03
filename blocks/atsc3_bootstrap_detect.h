@@ -3,9 +3,13 @@
 //
 // atsc3_bootstrap_detect.h — GNU Radio ATSC 3.0 Bootstrap Detector Block
 //
-// AXI4-S: TDATA=cf32 TVALID TREADY TLAST(frame)
+// AXI4-S: TDATA=cf32 TVALID TREADY
 // Input: IQ samples at 6.144 MS/s
-// Output: IQ samples with bootstrap timing tag, coarse CFO estimate
+// Output: the input, unchanged, 8192 samples late, with a "bootstrap_start"
+//         tag (value: detection metric) and a "cfo_hz" tag (value:
+//         fractional CFO estimate in Hz) on the item where bootstrap
+//         symbol 0 starts. Narrowband lines are removed (LineExcisor)
+//         before detection only. Upstream tags stay on their samples.
 
 #ifndef INCLUDED_ATSC3_BOOTSTRAP_DETECT_H
 #define INCLUDED_ATSC3_BOOTSTRAP_DETECT_H
@@ -21,7 +25,9 @@ public:
 
     /*!
      * \brief Create ATSC 3.0 bootstrap detector block
-     * \param threshold Detection threshold (default 0.7)
+     * \param threshold Threshold on the detection metric M (0-1), which
+     *        scales as (SNR / (1 + SNR))^4; 0.02 needs about -2 dB SNR
+     *        (default 0.7)
      * \return Shared pointer to new instance
      */
     static sptr make(float threshold = 0.7f);

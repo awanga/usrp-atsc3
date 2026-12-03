@@ -44,11 +44,16 @@ cpp_templates:
 documentation: |-
   ATSC 3.0 Bootstrap Signal Detector
 
-  Detects ATSC 3.0 bootstrap signals using correlation with known
-  bootstrap waveform. Outputs frame-aligned samples when locked.
+  Detects ATSC 3.0 (A/321) bootstraps in a 6.144 MS/s stream from their
+  repetition structure, after removing narrowband lines (CW tones, spurs,
+  DC offset). The output is the input, unchanged, 8192 samples late, with
+  a "bootstrap_start" tag (value: detection metric) and a "cfo_hz" tag
+  (value: fractional CFO in Hz) on the item where bootstrap symbol 0
+  starts. Upstream tags stay on their samples.
 
   Parameters:
-    threshold: Detection correlation threshold (0.0-1.0)
+    threshold: Threshold on the detection metric (0.0-1.0), which scales
+      as (SNR / (1 + SNR))^4; 0.02 needs about -2 dB SNR
 
   Message Ports:
     reset (input): Resets detector state to searching mode

@@ -230,7 +230,7 @@ public:
     virtual void   set_gain(double db)         = 0;
     virtual void   set_sample_rate(double sps) = 0;
     virtual size_t read(std::complex<float>* buf, size_t n) = 0;
-    virtual double get_rssi_dbm()              = 0;  // from TVRX RSSI port
+    virtual double get_rssi_dbm()              = 0;  // NaN on TVRX (no RSSI sensor)
     virtual ~IQSource() = default;
 };
 ```
