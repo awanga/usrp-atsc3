@@ -64,18 +64,21 @@ except ImportError:
 # =============================================================================
 
 
-def _channel_plan() -> dict:
-    """US 6 MHz TV channel centre frequencies (47 CFR 73.603)."""
-    plan = {2: 57e6, 3: 63e6, 4: 69e6, 5: 79e6, 6: 85e6}
-    plan.update({ch: 177e6 + 6e6 * (ch - 7) for ch in range(7, 14)})
-    # 37 is radio astronomy. 38-51 left US TV in the 600 MHz repack (2020)
-    # but stay selectable for 6 MHz plans elsewhere.
-    plan.update({ch: 473e6 + 6e6 * (ch - 14) for ch in range(14, 52) if ch != 37})
-    return plan
+CHANNEL_PLAN_PATH = (
+    Path(__file__).resolve().parent.parent / "config" / "channel_plan_us.json"
+)
 
 
-CHANNEL_PLAN = _channel_plan()
-REPACKED_CHANNELS = range(38, 52)
+def load_channel_plan(path=CHANNEL_PLAN_PATH) -> list:
+    """Channels of config/channel_plan_us.json: number, center_freq_hz, name, band, us_tv."""
+    with open(path) as f:
+        return json.load(f)["channels"]
+
+
+CHANNELS = load_channel_plan()
+CHANNEL_PLAN = {c["number"]: float(c["center_freq_hz"]) for c in CHANNELS}
+# 38-51 left US TV in the 600 MHz repack; kept for 6 MHz plans elsewhere.
+US_TV_CHANNELS = [c["number"] for c in CHANNELS if c["us_tv"]]
 
 DEFAULT_SAMPLE_RATE = 12.5e6  # 100 MHz / 8; covers the 6 MHz TVRX IF filter
 DEFAULT_GAIN = 30.0  # dB, UHD total gain (RF + IF stages)
@@ -330,18 +333,20 @@ class BootstrapSearch:
         found.append(det)
 
 
-def find_bootstraps(x, fs: float, all_minors: bool = False) -> dict:
+def find_bootstraps(
+    x, fs: float, all_minors: bool = False, fallback: bool = True
+) -> dict:
     """Find bootstrap symbol 0 in x.
 
     Version 0.0 is searched in both orientations over all of x. If that
-    finds nothing (and not all_minors), minors 1-7 are searched over the
+    finds nothing (and fallback, not all_minors), minors 1-7 are searched over the
     first FALLBACK_SEARCH_S seconds and a match is then rescanned over all
     of x. Returns the matching candidate's detections, its version and
     orientation, and the strongest metric seen for any candidate.
     """
     res = BootstrapSearch(fs, candidate_versions(all_minors)).scan(x)
     best_seen = max(res["max_metric"])
-    if not any(res["detections"]) and not all_minors:
+    if not any(res["detections"]) and fallback and not all_minors:
         head = x[: int(FALLBACK_SEARCH_S * fs)]
         res = BootstrapSearch(fs, candidate_versions(True)[2:]).scan(head)
         best_seen = max(best_seen, max(res["max_metric"]))
@@ -424,13 +429,21 @@ def level_stats(x, chunk: int = 1 << 22) -> dict:
 
 
 def analyze_capture(
-    x, fs: float, min_bootstraps: int = 1, all_minors: bool = False
+    x,
+    fs: float,
+    min_bootstraps: int = 1,
+    all_minors: bool = False,
+    fallback: bool = True,
 ) -> dict:
-    """Verify an ATSC 3.0 capture. 'errors' reject it; 'warnings' are recorded."""
+    """Verify an ATSC 3.0 capture. 'errors' reject it; 'warnings' are recorded.
+
+    fallback=False skips the minors 1-7 search when version 0.0 is not
+    found (channel scans, where most channels are empty).
+    """
     result = {"errors": [], "warnings": []}
     result.update(level_stats(x))
     result.update(spectrum_stats(x, fs))
-    bs = find_bootstraps(x, fs, all_minors)
+    bs = find_bootstraps(x, fs, all_minors, fallback)
     result["bootstrap"] = bs
     dets = bs["detections"]
 
@@ -780,40 +793,56 @@ class USRPCapture:
 # =============================================================================
 
 
+def probe_channel(
+    usrp, freq_hz, rate, gain, dwell_s, settle_s, all_minors=False
+) -> dict:
+    """Tune, capture dwell_s seconds and analyze them (no minor-version fallback).
+
+    Returns analyze_capture()'s result plus the actual settings ("actual").
+    Raises CaptureError if the radio cannot be configured or streamed.
+    """
+    actual = usrp.configure(freq_hz, rate, gain)
+    if actual is None:
+        raise CaptureError(f"cannot configure {freq_hz / 1e6:.3f} MHz")
+    x, _ = usrp.capture(int(round(dwell_s * actual["rate"])), settle_s, actual["rate"])
+    result = analyze_capture(x, actual["rate"], 1, all_minors, fallback=False)
+    result["actual"] = actual
+    return result
+
+
 def scan_channels(usrp: USRPCapture, args) -> list:
     """Search each channel for bootstraps (version 0.0 unless --all-minors)."""
-    channels = args.channels or sorted(CHANNEL_PLAN)
+    channels = args.channels or US_TV_CHANNELS
     active = []
     print(f"\nScanning {len(channels)} channel(s), {args.search:.1f} s each...")
     print("-" * 60)
     for ch in channels:
         freq = CHANNEL_PLAN[ch]
         print(f"  Channel {ch:2d} ({freq / 1e6:.0f} MHz): ", end="", flush=True)
-        actual = usrp.configure(freq, args.rate, args.gain)
-        if actual is None:
-            print("config failed")
-            continue
         try:
-            x, _ = usrp.capture(
-                int(args.search * actual["rate"]), args.settle, actual["rate"]
+            res = probe_channel(
+                usrp,
+                freq,
+                args.rate,
+                args.gain,
+                args.search,
+                args.settle,
+                args.all_minors,
             )
         except CaptureError as e:
-            print(f"capture failed ({e})")
+            print(f"FAILED ({e})")
             continue
-        search = BootstrapSearch(actual["rate"], candidate_versions(args.all_minors))
-        res = search.scan(x)
-        hits = [(len(d), i) for i, d in enumerate(res["detections"]) if d]
-        if hits:
-            count, ci = max(hits)
-            major, minor, inv = res["candidates"][ci]
-            metric = max(d["metric"] for d in res["detections"][ci])
+        bs = res["bootstrap"]
+        if bs["detections"]:
             print(
-                f"ATSC 3.0: {count} bootstrap(s), version {major}.{minor}"
-                f"{', inverted' if inv else ''}, metric {metric:.2f}"
+                f"ATSC 3.0: {len(bs['detections'])} bootstrap(s), version {bs['version']}"
+                f"{', inverted' if bs['inverted'] else ''}, metric "
+                f"{max(d['metric'] for d in bs['detections']):.2f}, "
+                f"level {res['power_dbfs']:.1f} dBFS"
             )
             active.append(ch)
         else:
-            print(f"none (best metric {max(res['max_metric']):.3f})")
+            print(f"none (best metric {bs['max_metric']:.3f})")
     print("-" * 60)
     print(f"Found {len(active)} channel(s) with ATSC 3.0 bootstraps: {active}")
     return active
@@ -1006,9 +1035,9 @@ Exit status: 0 valid, 1 device/argument error, 2 capture failed verification.
     freq_hz = None
     for ch in [args.channel] if args.channel else (args.channels or []):
         if ch not in CHANNEL_PLAN:
-            print(f"ERROR: Invalid channel {ch}. Valid: 2-36, 38-51")
+            print(f"ERROR: Invalid channel {ch}. Valid: {sorted(CHANNEL_PLAN)}")
             return 1
-        if ch in REPACKED_CHANNELS:
+        if ch not in US_TV_CHANNELS:
             print(
                 f"NOTE: channel {ch} has not been a US TV channel since the 2020 repack"
             )
