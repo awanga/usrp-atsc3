@@ -40,7 +40,7 @@ namespace {
 #endif
 
 const std::string kCapturesDir = std::string(SOURCE_DIR) + "/test/captures";
-const std::string kPreferredCapture = "ch35_10sec_20261127_162411.sigmf-data";
+const std::string kPreferredCapture = "ch25_10sec_20261213_032511.sigmf-data";
 
 constexpr size_t kDataFftSize = 8192;
 
