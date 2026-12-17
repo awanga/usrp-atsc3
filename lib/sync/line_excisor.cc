@@ -49,7 +49,7 @@ LineExcisor::LineExcisor(const LineExcisorConfig& config)
       hits_(kN),
       excised_(kMaxExcisedBins),
       window_(kN),
-      power_(kN),
+      average_(kN),
       acc_(kN) {
     if (!(config_.threshold > 1.0)) {
         throw std::invalid_argument("LineExcisor: threshold must exceed 1");
@@ -78,6 +78,7 @@ LineExcisor::~LineExcisor() = default;
 
 void LineExcisor::reset() {
     std::fill(ring_.begin(), ring_.end(), sample_t{});
+    std::fill(average_.begin(), average_.end(), decltype(average_)::value_type{});
     std::fill(acc_.begin(), acc_.end(), decltype(acc_)::value_type{});
     count_ = 0;
     excised_count_ = 0;
@@ -130,10 +131,12 @@ void LineExcisor::excise_frame() {
     for (size_t k = 0; k < kN; k++) {
         bins_[k] = conj_sat(bins_[k]);
 #ifdef ATSC3_FIXED_POINT
-        power_[k] =
+        const int64_t power =
             int64_t{bins_[k].real()} * bins_[k].real() + int64_t{bins_[k].imag()} * bins_[k].imag();
+        average_[k] += (power - average_[k] + (int64_t{1} << (kAverageShift - 1))) >> kAverageShift;
 #else
-        power_[k] = std::norm(std::complex<double>(bins_[k]));
+        const double power = std::norm(std::complex<double>(bins_[k]));
+        average_[k] += (power - average_[k]) / static_cast<double>(1u << kAverageShift);
 #endif
     }
     mark_lines();
@@ -170,16 +173,16 @@ void LineExcisor::mark_lines() {
 #endif
         for (size_t k = 0; k < kN; k++) {
             if (!marked_[k]) {
-                sum += power_[k];
+                sum += average_[k];
                 count++;
             }
         }
         size_t hits = 0;
         for (size_t k = 0; k < kN && count > 0; k++) {
 #ifdef ATSC3_FIXED_POINT
-            bool line = power_[k] * static_cast<int64_t>(count) * 16 > k16 * sum;
+            bool line = average_[k] * static_cast<int64_t>(count) * 16 > k16 * sum;
 #else
-            bool line = power_[k] * static_cast<double>(count) > config_.threshold * sum;
+            bool line = average_[k] * static_cast<double>(count) > config_.threshold * sum;
 #endif
             if (!marked_[k] && line) {
                 hits_[hits++] = k;

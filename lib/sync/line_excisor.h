@@ -15,20 +15,31 @@
 //
 // Method: frames of N = 2048 samples every N/2 samples, periodic Hann
 // window w[n] = sin^2(pi n / N), so overlapping windows sum to 1. Each
-// frame is transformed, X = FFT(w x) / N. A bin is a line when
-// |X_k|^2 > threshold x the mean of the bins not yet marked; this repeats
-// on the remaining bins (a strong line inflates the first mean) until no
-// new bin is marked, at most kMaxPasses times, and each line widens by
-// kGuardBins on either side. The marked bins are resynthesised,
-// e[n] = sum_k X_k exp(j 2 pi k n / N), and overlap-added. The output is
-// the input minus the lines, kDelay samples later; no other sample value
-// changes, so with no line the output is the input, delayed.
+// frame is transformed, X = FFT(w x) / N, and each bin's power is
+// averaged over frames: P_k += (|X_k|^2 - P_k) / 2^kAverageShift. A bin
+// is a line when P_k > threshold x the mean P of the bins not yet marked;
+// this repeats on the remaining bins (a strong line inflates the first
+// mean) until no new bin is marked, at most kMaxPasses times, and each
+// line widens by kGuardBins on either side. The marked bins of the
+// current frame are resynthesised, e[n] = sum_k X_k exp(j 2 pi k n / N),
+// and overlap-added. The output is the input minus the lines, kDelay
+// samples later; no other sample value changes, so with no line the
+// output is the input, delayed.
 //
-// The mean is over all bins, so on a noise-like signal the default
-// threshold (12 dB) marks a bin with probability e^-16 (~1e-7). Lines
-// weaker than the threshold above the local floor are left in place;
-// with Hann leakage that limits what a removed tone leaves behind to a
-// few bins at most 12 dB above the floor.
+// Why the average: in a single frame an OFDM broadcast's bins are not the
+// white-noise case (a bin above 16 x the mean with probability e^-16).
+// Band edges pull the mean down and multipath peaks push bins up; on the
+// 2026-12-13 off-air captures the strongest bin of a frame was 11.7 dB
+// above the mean in half the frames and up to 16.5 dB, so a 12 dB rule
+// marked a third of all frames and cut bootstrap metrics by up to 0.08.
+// A line is the same in every frame and keeps its level in the average,
+// while the signal's peaks average out: there the strongest averaged bin
+// stayed below 9.6 dB. The average starts from zero at reset (the ratio
+// test does not depend on its scale), so the first frames see little
+// averaging, and a line that appears takes a few frames to reach the
+// threshold, sooner the stronger it is. Lines weaker than the threshold
+// above the floor are left in place; with Hann leakage that limits what a
+// removed tone leaves behind to a few bins at most 12 dB above the floor.
 //
 // At most kMaxExcisedBins bins per frame, lowest index first; frames that
 // would need more are counted (get_capped_frames()).
@@ -52,7 +63,8 @@ class FftEngine;
 namespace sync {
 
 struct LineExcisorConfig {
-    // A bin is a line when its power exceeds threshold x the mean bin power.
+    // A bin is a line when its averaged power exceeds threshold x the mean
+    // averaged bin power.
     double threshold = 16.0;
 };
 
@@ -67,6 +79,8 @@ public:
     static constexpr size_t kGuardBins = 2;
     static constexpr int kMaxPasses = 4;
     static constexpr size_t kMaxExcisedBins = 128;
+    // Bin powers are averaged over about 2^kAverageShift frames.
+    static constexpr unsigned kAverageShift = 4;
 
     explicit LineExcisor(const LineExcisorConfig& config = LineExcisorConfig());
     ~LineExcisor();
@@ -99,12 +113,12 @@ private:
     std::vector<size_t> hits_;
     std::vector<size_t> excised_;
 #ifdef ATSC3_FIXED_POINT
-    std::vector<int16_t> window_;  // Hann, Q1.15
-    std::vector<int64_t> power_;
+    std::vector<int16_t> window_;             // Hann, Q1.15
+    std::vector<int64_t> average_;            // bin power, averaged over frames
     std::vector<std::complex<int32_t>> acc_;  // overlap-added lines, Q1.15 scale
 #else
     std::vector<float> window_;
-    std::vector<double> power_;
+    std::vector<double> average_;
     std::vector<std::complex<double>> acc_;
 #endif
     size_t excised_count_ = 0;

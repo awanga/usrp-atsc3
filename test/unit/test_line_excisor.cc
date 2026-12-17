@@ -138,6 +138,27 @@ TEST(LineExcisorTest, FindsWeakLineNextToStrongOne) {
     EXPECT_LT(tone_amplitude(out, from, to, weak.freq_hz) / weak.amplitude, 1e-2);
 }
 
+// Noise through a two-path channel (echo 0.8 at 6 us) has no line, but
+// its spectrum peaks at twice the mean every 166 kHz, so single frames
+// often hold a bin 16 times the mean. Once the average has settled
+// (about 16 frames; 40 allowed), the output is the input, delayed.
+TEST(LineExcisorTest, MultipathNoiseIsNotALine) {
+    const size_t n = 160 * LineExcisor::kHop, echo = 37, from = 40 * LineExcisor::kHop;
+    std::vector<cd> w = noise_and_tones(n + echo, 0.05, {}, 7);
+    const cd gain = 0.8 * std::exp(cd(0.0, 1.0));
+    std::vector<sample_t> in;
+    for (size_t i = 0; i < n; i++) {
+        in.push_back(quantize(w[i + echo] + gain * w[i]));
+    }
+    LineExcisor ex;
+    std::vector<sample_t> out = run(&ex, in);
+    size_t changed = 0;
+    for (size_t i = from; i + kD < n; i++) {
+        changed += out[i + kD] != in[i];
+    }
+    EXPECT_EQ(changed, 0u) << "samples altered after the average settled";
+}
+
 TEST(LineExcisorTest, OutputDoesNotDependOnBlocking) {
     std::vector<cd> x =
         noise_and_tones(9 * LineExcisor::kFrameLength + 77, 0.02, {{1.5e6, 0.3}, {0.0, 0.1}}, 4);
