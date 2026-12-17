@@ -12,10 +12,10 @@ capture-replay tests run instead of skipping.
 
 ## Captures
 
-| File | Channel | Frequency | Duration | Bootstraps | Size |
-|------|---------|-----------|----------|------------|------|
-| `ch25_10sec_20261213_032511.*` | 25 | 539 MHz | 10 s | 41 | 1.0 GB |
-| `ch33_10sec_20261213_032150.*` | 33 | 587 MHz | 10 s | 40 | 1.0 GB |
+| File | Channel | Frequency | Duration | Bootstraps | SNR | Size |
+|------|---------|-----------|----------|------------|-----|------|
+| `ch25_10sec_20261213_032511.*` | 25 | 539 MHz | 10 s | 41 | 10.2 dB | 1.0 GB |
+| `ch33_10sec_20261213_032150.*` | 33 | 587 MHz | 10 s | 40 | 12.6 dB | 1.0 GB |
 
 ## Provenance
 
@@ -24,15 +24,20 @@ USRP N210 + TVRX2 daughterboard at 12.5 MS/s, 30 dB gain. The captures
 contain live ATSC 3.0 broadcasts from two different stations, validated
 using A/321 symbol-0 matched filter detection:
 
-- **Channel 25** (539 MHz) — Strong signal (-4.6 dBFS), 41 bootstraps
+- **Channel 25** (539 MHz) — -4.6 dBFS, SNR 9.6-10.9 dB, 41 bootstraps
   detected with max correlation metric 0.72, ~370 Hz CFO. Occupied
   bandwidth slightly wider than nominal due to adjacent channel energy.
-- **Channel 33** (587 MHz) — Moderate signal (-5.1 dBFS), 40 bootstraps
-  detected with max correlation metric 0.62, ~290-400 Hz CFO. Clean
-  6.1 MHz occupied bandwidth matching A/322 specification.
+- **Channel 33** (587 MHz) — -5.1 dBFS, SNR 11.5-13.4 dB, 40 bootstraps
+  detected with max correlation metric 0.62 (lower than ch25 despite the
+  higher SNR, likely multipath, which the matched filter counts as noise),
+  ~290-400 Hz CFO. Clean 6.1 MHz occupied bandwidth matching A/322.
 
 Both captures have full bootstrap annotations in their metadata including
 per-bootstrap metrics, SNR estimates, and CFO values for validation.
+SNR is the bootstrap's power over the noise in its 4.5 MHz band, from
+symbol 0's own repetitions (`atsc3:validation` `snr_method`). The values
+were recomputed from the recordings on 2026-12-17; the capture-time
+estimate (about 0 dB) counted the whole 12.5 MHz and multipath as noise.
 
 ## Capture Tool
 
