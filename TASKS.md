@@ -33,7 +33,7 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   pilot boosting +-1/A (lib and RTL, register map v0.4.0), preamble
   layout + demodulator, QPSK labels (Table C.1.1, lib and RTL); docs
   7af7544. Float 827/827 on the old synthetic captures, fxp unit 769/769;
-  integration 27/27 float, 26/26 fxp on the 2026-12-13 ch25/ch33 captures
+  integration 28/28 float, 26/26 fxp on the 2026-12-13 ch25/ch33 captures
   (replay runs per capture; every annotated bootstrap detected, decoded,
   framed); `e2e_offline_test.py` runs the GR block on both (c6caaa0).
   `LineExcisor` before bootstrap detect/decode (70d2dcf), marks
@@ -64,9 +64,10 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
 - The ch25/ch33 captures (62b348e) were recorded on a TVRX2 under
   UHD 4.8 (`core:hw`), not the TVRX / UHD 3.15 target: `ctest -L hw`
   there would test TVRX2 gain ranges, not the TVRX fix (d7ba6b0).
-- av_player is built only with FFmpeg + GStreamer (bbf8019), absent
-  here. The capture metas keep the old snr_db (~0 dB; 6badf2c fixed the
-  estimator). `atsc3_rx.grc` asks the N210 for 6.144 MS/s (not 100/N).
+- `atsc3_rx.grc`: N210 at 12.5 MS/s, resampled to 6.144 for bootstrap
+  (56e1652); later blocks still get 6.144, not the post-bootstrap rate.
+  README (approval): "6.25 MS/s minimum" < 6.912; no `atsc3_rx.py` CLI.
+  Capture metas keep the old snr_db (~0 dB; 6badf2c fixed the estimator).
 - `main`/`develop` do not configure on this host (Boost 1.90 has no
   `boost_system`); verified by direct compiles.
 - The equalizer needs the Q30 registers (`cfg_min_mag_sq_q30`,
@@ -89,9 +90,8 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
 - N210 offline here (captures run on another host); hardware tests skip.
 - Register map `angle_tbd`: adopt CORDIC's Q1.15 turns-over-pi format
   when the phase tracker is ported.
-- From plan 0-8: branch protection (manual); LDPC min-sum vectorization
-  partial; end-to-end playback from a real capture never run.
-- ML multipath mitigation milestone not started (HISTORY.md archive).
+- Plan 0-8: branch protection (manual); LDPC min-sum vectorization partial;
+  real-capture playback never run. ML multipath milestone not started.
 - Dependency licenses (copyleft *): GNU Radio* GPL-3.0, UHD* GPL-3.0,
   FFTW3* GPL-2.0+ (optional), FFmpeg* LGPL-2.1+, GStreamer* LGPL-2.1+,
   Boost BSL-1.0, GoogleTest/pybind11 BSD-3-Clause, ONNX Runtime MIT;
