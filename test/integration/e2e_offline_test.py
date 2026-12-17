@@ -137,7 +137,8 @@ def run_bootstrap_flowgraph(data_path: str, fs: float) -> tuple:
 
     tb = gr.top_block()
     src = blocks.file_source(gr.sizeof_gr_complex, data_path, False)
-    resampler = filter.rational_resampler_ccc(interp, decim, [complex(t) for t in taps])
+    # As in apps/atsc3_rx.grc (rational_resampler_0).
+    resampler = filter.rational_resampler_ccf(interp, decim, taps)
     detect = atsc3.bootstrap_detect(0.02)
     sink = TagSink()
     tb.connect(src, resampler, detect, sink)
