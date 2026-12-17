@@ -40,7 +40,6 @@ namespace {
 #endif
 
 const std::string kCapturesDir = std::string(SOURCE_DIR) + "/test/captures";
-const std::string kPreferredCapture = "ch25_10sec_20261213_032511.sigmf-data";
 
 constexpr size_t kDataFftSize = 8192;
 
@@ -76,23 +75,50 @@ bool is_lfs_pointer(const std::string& path) {
            head.find("git-lfs") != std::string::npos;
 }
 
-// Find preferred capture file or any available capture
-std::string find_capture_file() {
+// The captures to replay: every fetched .sigmf-data, by name. With none,
+// a single empty entry makes each test skip with a `git lfs pull` hint.
+std::vector<std::string> capture_files() {
     namespace fs = std::filesystem;
-
-    // Try preferred capture first
-    std::string preferred = kCapturesDir + "/" + kPreferredCapture;
-    if (fs::exists(preferred) && !is_lfs_pointer(preferred)) {
-        return preferred;
-    }
-
-    // Fall back to any .sigmf-data file
-    for (const auto& entry : fs::directory_iterator(kCapturesDir)) {
-        if (entry.path().extension() == ".sigmf-data" && !is_lfs_pointer(entry.path().string())) {
-            return entry.path().string();
+    std::vector<std::string> files;
+    if (fs::is_directory(kCapturesDir)) {
+        for (const auto& entry : fs::directory_iterator(kCapturesDir)) {
+            if (entry.path().extension() == ".sigmf-data" &&
+                !is_lfs_pointer(entry.path().string())) {
+                files.push_back(entry.path().string());
+            }
         }
     }
-    return "";
+    std::sort(files.begin(), files.end());
+    if (files.empty()) {
+        files.push_back("");
+    }
+    return files;
+}
+
+// A/321 5.4.1 symbol 0 repetition metric at start s, written from the
+// C-A-B structure apart from BootstrapDetector: C (the first 520 samples)
+// repeats 2048 samples later, and B (the last 504) repeats the 504
+// samples before it one subcarrier (1/2048 cycle per sample) higher. Each
+// correlation's |P|^2 is normalized by the squared mean energy of its two
+// halves; the metric is the product of the two.
+double repetition_metric(const std::vector<sample_t>& x, size_t s) {
+    constexpr size_t kA = 2048, kC = 520, kB = 504;
+    auto m = [&](size_t from, size_t len, size_t lag, bool shifted) {
+        std::complex<double> p = 0.0;
+        double r = 0.0;
+        for (size_t u = from; u < from + len; u++) {
+            std::complex<float> fa = to_complex_float(x[u]), fb = to_complex_float(x[u - lag]);
+            std::complex<double> a(fa.real(), fa.imag()), b(fb.real(), fb.imag());
+            std::complex<double> v = a * std::conj(b);
+            if (shifted) {
+                v *= std::polar(1.0, -2.0 * M_PI * static_cast<double>(u - s) / kA);
+            }
+            p += v;
+            r += (std::norm(a) + std::norm(b)) / 2.0;
+        }
+        return r > 0.0 ? std::norm(p) / (r * r) : 0.0;
+    };
+    return m(s + kA, kC, kA, false) * m(s + kC + kA, kB, kB, true);
 }
 
 std::string read_meta(const std::string& capture_file) {
@@ -165,11 +191,11 @@ double get_sample_rate(const std::string& capture_file) {
     return 6.25e6;
 }
 
-// Test fixture for IQ replay tests
-class IqReplayTest : public ::testing::Test {
+// Runs once per capture (capture_files()).
+class IqReplayTest : public ::testing::TestWithParam<std::string> {
 protected:
     void SetUp() override {
-        capture_file_ = find_capture_file();
+        capture_file_ = GetParam();
         if (capture_file_.empty()) {
             GTEST_SKIP() << "No IQ captures available in " << kCapturesDir
                          << " (git-lfs pointer files are ignored; run `git lfs pull`)";
@@ -262,7 +288,7 @@ protected:
 };
 
 // Test: Bootstrap detection with timing
-TEST_F(IqReplayTest, BootstrapDetectionTiming) {
+TEST_P(IqReplayTest, BootstrapDetectionTiming) {
     auto source = hal::create_file_source(capture_file_, sample_rate_, false);
     ASSERT_NE(source, nullptr);
 
@@ -320,11 +346,21 @@ TEST_F(IqReplayTest, BootstrapDetectionTiming) {
     EXPECT_NEAR(static_cast<double>(detection.sample_index), static_cast<double>(expected_idx),
                 50.0)
         << "Bootstrap position mismatch";
-    EXPECT_GT(detection.metric, 0.7) << "Bootstrap metric too low";
+
+    // The metric is what A/321's repetitions give at the reported start,
+    // and removing lines did not lower it.
+    std::vector<sample_t> unexcised = resample_to_bootstrap_rate(raw_buf.data(), raw_buf.size());
+    ASSERT_LE(detection.sample_index + sync::kBootstrapSymbolLength, unexcised.size());
+    const double expected = repetition_metric(buf, detection.sample_index);
+    const double before_excision = repetition_metric(unexcised, detection.sample_index);
+    std::cout << "  Repetition metric: " << expected << " (" << before_excision
+              << " before line removal)" << std::endl;
+    EXPECT_NEAR(detection.metric, expected, 0.005);
+    EXPECT_GE(expected, before_excision - 0.01) << "line removal cost bootstrap correlation";
 }
 
 // Test: Frequency correction reduces residual CFO
-TEST_F(IqReplayTest, FrequencyCorrectionReducesCfo) {
+TEST_P(IqReplayTest, FrequencyCorrectionReducesCfo) {
     auto source = hal::create_file_source(capture_file_, sample_rate_, false);
     ASSERT_NE(source, nullptr);
 
@@ -370,7 +406,7 @@ TEST_F(IqReplayTest, FrequencyCorrectionReducesCfo) {
 }
 
 // Test: FFT engine produces valid output
-TEST_F(IqReplayTest, FftEngineProducesValidOutput) {
+TEST_P(IqReplayTest, FftEngineProducesValidOutput) {
     auto source = hal::create_file_source(capture_file_, sample_rate_, false);
     ASSERT_NE(source, nullptr);
 
@@ -427,7 +463,7 @@ TEST_F(IqReplayTest, FftEngineProducesValidOutput) {
 }
 
 // Test: detection, fractional CFO correction and bootstrap decoding
-TEST_F(IqReplayTest, BootstrapDetectDecodeChain) {
+TEST_P(IqReplayTest, BootstrapDetectDecodeChain) {
     auto source = hal::create_file_source(capture_file_, sample_rate_, false);
     ASSERT_NE(source, nullptr);
 
@@ -486,7 +522,7 @@ TEST_F(IqReplayTest, BootstrapDetectDecodeChain) {
 // independent of BootstrapDetector) whose decode window lies in the
 // capture is detected, decoded and accepted by FrameSync at its annotated
 // position, and FrameSync locks once it has seen two.
-TEST_F(IqReplayTest, FrameSyncTracksBootstraps) {
+TEST_P(IqReplayTest, FrameSyncTracksBootstraps) {
     auto source = hal::create_file_source(capture_file_, sample_rate_, false);
     ASSERT_NE(source, nullptr);
 
@@ -562,7 +598,7 @@ TEST_F(IqReplayTest, FrameSyncTracksBootstraps) {
 }
 
 // Test: Signal quality metrics from capture
-TEST_F(IqReplayTest, SignalQualityMetrics) {
+TEST_P(IqReplayTest, SignalQualityMetrics) {
     auto source = hal::create_file_source(capture_file_, sample_rate_, false);
     ASSERT_NE(source, nullptr);
 
@@ -610,6 +646,19 @@ TEST_F(IqReplayTest, SignalQualityMetrics) {
     EXPECT_GT(papr_db, 0.1) << "PAPR unreasonably low (signal may be DC)";
     EXPECT_LT(papr_db, 20.0) << "PAPR too high";
 }
+
+std::string capture_name(const ::testing::TestParamInfo<std::string>& info) {
+    std::string name = std::filesystem::path(info.param).stem().string();
+    for (char& c : name) {
+        if (!std::isalnum(static_cast<unsigned char>(c))) {
+            c = '_';
+        }
+    }
+    return name.empty() ? "none" : name;
+}
+
+INSTANTIATE_TEST_SUITE_P(Captures, IqReplayTest, ::testing::ValuesIn(capture_files()),
+                         capture_name);
 
 }  // namespace
 }  // namespace integration
