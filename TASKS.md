@@ -33,20 +33,22 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   pilot boosting +-1/A (lib and RTL, register map v0.4.0), preamble
   layout + demodulator, QPSK labels (Table C.1.1, lib and RTL); docs
   7af7544. Float 827/827 on the old synthetic captures, fxp unit 769/769;
-  integration 15/20 on the 2026-11-27 captures (see Open). `LineExcisor`
-  before bootstrap detect/decode (70d2dcf); TVRX gain (d7ba6b0) and
-  RSSI NaN (3caad98); GR `bootstrap_detect` block fixed (67c175c).
+  integration 26/26 float and fxp on the 2026-12-13 ch25/ch33 captures
+  (replay runs per capture; every annotated bootstrap detected, decoded,
+  framed). `LineExcisor` before bootstrap detect/decode (70d2dcf), marks
+  lines on an averaged spectrum (5f77e4e); TVRX gain (d7ba6b0) and RSSI
+  NaN (3caad98); GR `bootstrap_detect` block fixed (67c175c).
 - RTL done through 9.9 plus `cp_removal.v`; frame_sync/frame_correlator
   RTL deleted (6aedd94, register map v0.3.0). Stale against the golden
   model (bench fails visibly): `bootstrap_detector.v`.
 
 ## Next
 
-1. Off-air recapture (another host; also `ctest -L hw` there for the
-   gain fix), then rerun integration on it.
-2. Receive-chain wiring: L1-Basic demap/decode (cells from
+1. Receive-chain wiring: L1-Basic demap/decode (cells from
    PreambleDemodulator, mode = preamble_structure % 5 + 1), L1-Detail,
-   data symbols/PLP cells, GR blocks.
+   data symbols/PLP cells, GR blocks. Captures decode bsr_coefficient 2,
+   preamble_structure 10 (ch25) and 27 (ch33).
+2. `ctest -L hw` on a TVRX + UHD 3.15 host (see Open).
 3. Then re-port bootstrap RTL (with `LineExcisor`), 9.10 de-interleavers,
    9.11 LDPC, 9.12 BCH, 9.13 L1 + config sequencer, 9.14 ALP, 9.15
    AXI4-Lite, 9.16 end-to-end, 9.17 throughput. Test bed: `hdl/docs/hg_xcku5p_testbed.md`.
@@ -58,10 +60,9 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
 - Not done in lib: CDL (inter-subframe HTI); nothing fills
   `Atsc3Config`; cell block r=0, time block CTI-only until the PLP chain;
   register map `c_source` cites removed `l1_decoder.h` (needs approval).
-- Captures (2e55e02, 2026-11-27 ch35/ch38) hold no ATSC 3.0 (CW tones,
-  no bootstrap per `capture_iq.py --verify`). Recapture with
-  `capture_iq.py`/`scanner.py`; `test/captures/README.md` still calls
-  them broadcasts (update at recapture, needs approval).
+- The ch25/ch33 captures (62b348e) were recorded on a TVRX2 under
+  UHD 4.8 (`core:hw`), not the TVRX / UHD 3.15 target: `ctest -L hw`
+  there would test TVRX2 gain ranges, not the TVRX fix (d7ba6b0).
 - `libgnuradio-atsc3` has unresolved `atsc3::av` symbols without
   `atsc3_av` (no FFmpeg/GStreamer here): the Python module fails to
   import; the block test compiles the block source in instead.
