@@ -449,16 +449,10 @@ TEST_P(IqReplayTest, FftEngineProducesValidOutput) {
     std::cout << "  Peak power: " << peak_power_db << " dB (bin " << max_bin << ")" << std::endl;
 
     EXPECT_GT(avg_power, 1e-10) << "FFT output appears to be all zeros";
-    // Not a "clear spectral peak above a pilot-driven noise floor" check:
-    // this capture is the synthetic fixture (see
-    // scripts/generate_synthetic_capture.py), whose non-burst regions are
-    // flat complex Gaussian fill and whose bootstrap burst is a
-    // deliberately flat-spectrum repeated sequence (good autocorrelation
-    // needs a flat spectrum) -- there is no pilot/data-carrier structure
-    // anywhere in it to produce a several-dB peak-over-average the way a
-    // real broadcast capture would. What a broken transform (garbage or
-    // a constant array) would fail that real content still passes is
-    // "not perfectly flat" -- distinct bins carry distinct energy.
+    // Not a spectral-shape check: these are the first 8192 samples at the
+    // capture rate, not an OFDM symbol, and a synthetic capture has no
+    // pilots at all. What a broken transform (garbage or a constant
+    // array) fails and any real content passes is "not perfectly flat".
     EXPECT_GT(max_power, avg_power) << "Spectrum is perfectly flat -- FFT output looks degenerate";
 }
 
