@@ -71,6 +71,17 @@ else()
   message(STATUS "GStreamer not found - av/ playback will not be built")
 endif()
 
+# The av_player block (blocks/) needs both the decoders and playback.
+if(FFMPEG_FOUND AND GSTREAMER_FOUND)
+  set(ATSC3_AV_PLAYER
+      TRUE
+      PARENT_SCOPE)
+else()
+  set(ATSC3_AV_PLAYER
+      FALSE
+      PARENT_SCOPE)
+endif()
+
 set(AV_SOURCES)
 set(AV_HEADERS)
 

@@ -16,12 +16,19 @@ set(BINDING_SOURCES
     alp_demux_python.cc
     route_parser_python.cc
     service_selector_python.cc
-    av_player_python.cc
     l1_monitor_python.cc
     service_guide_python.cc
 )
 
+if(ATSC3_AV_PLAYER)
+    list(APPEND BINDING_SOURCES av_player_python.cc)
+endif()
+
 pybind11_add_module(atsc3_python ${BINDING_SOURCES})
+
+if(ATSC3_AV_PLAYER)
+    target_compile_definitions(atsc3_python PRIVATE ATSC3_AV_PLAYER=1)
+endif()
 
 target_include_directories(atsc3_python
     PRIVATE

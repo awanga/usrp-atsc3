@@ -21,10 +21,26 @@ set(BLOCKS_SOURCES
     atsc3_alp_demux_impl.cc
     atsc3_route_parser_impl.cc
     atsc3_service_selector_impl.cc
-    atsc3_av_player_impl.cc
     atsc3_l1_monitor_impl.cc
     atsc3_service_guide_impl.cc
     atsc3_lock_supervisor_impl.cc
+)
+
+set(BLOCKS_GRC
+    grc/atsc3_bootstrap_detect.block.yml
+    grc/atsc3_ofdm_demod.block.yml
+    grc/atsc3_channel_eq.block.yml
+    grc/atsc3_constellation_demapper.block.yml
+    grc/atsc3_cell_deinterleaver.block.yml
+    grc/atsc3_freq_deinterleaver.block.yml
+    grc/atsc3_time_deinterleaver.block.yml
+    grc/atsc3_fec_decode.block.yml
+    grc/atsc3_alp_demux.block.yml
+    grc/atsc3_route_parser.block.yml
+    grc/atsc3_service_selector.block.yml
+    grc/atsc3_l1_monitor.block.yml
+    grc/atsc3_service_guide.block.yml
+    grc/atsc3_lock_supervisor.block.yml
 )
 
 set(BLOCKS_HEADERS
@@ -39,11 +55,20 @@ set(BLOCKS_HEADERS
     atsc3_alp_demux.h
     atsc3_route_parser.h
     atsc3_service_selector.h
-    atsc3_av_player.h
     atsc3_l1_monitor.h
     atsc3_service_guide.h
     atsc3_lock_supervisor.h
 )
+
+# av_player needs FFmpeg and GStreamer (av/CMakeLists.txt); without them it
+# is left out rather than built against missing symbols.
+if(ATSC3_AV_PLAYER)
+    list(APPEND BLOCKS_SOURCES atsc3_av_player_impl.cc)
+    list(APPEND BLOCKS_HEADERS atsc3_av_player.h)
+    list(APPEND BLOCKS_GRC grc/atsc3_av_player.block.yml)
+else()
+    message(STATUS "av_player block not built: needs FFmpeg and GStreamer")
+endif()
 
 if(BLOCKS_SOURCES)
     add_library(gnuradio-atsc3 SHARED ${BLOCKS_SOURCES})
@@ -64,11 +89,8 @@ if(BLOCKS_SOURCES)
             gnuradio::gnuradio-blocks
     )
 
-    # Link A/V library if available
-    if(TARGET atsc3_av)
+    if(ATSC3_AV_PLAYER)
         target_link_libraries(gnuradio-atsc3 PRIVATE atsc3_av)
-    else()
-        message(WARNING "atsc3_av not available - A/V player block will have limited functionality")
     endif()
 
     set_target_properties(gnuradio-atsc3 PROPERTIES
@@ -88,22 +110,7 @@ if(BLOCKS_SOURCES)
     )
 
     # Install GRC block definitions
-    install(FILES
-        grc/atsc3_bootstrap_detect.block.yml
-        grc/atsc3_ofdm_demod.block.yml
-        grc/atsc3_channel_eq.block.yml
-        grc/atsc3_constellation_demapper.block.yml
-        grc/atsc3_cell_deinterleaver.block.yml
-        grc/atsc3_freq_deinterleaver.block.yml
-        grc/atsc3_time_deinterleaver.block.yml
-        grc/atsc3_fec_decode.block.yml
-        grc/atsc3_alp_demux.block.yml
-        grc/atsc3_route_parser.block.yml
-        grc/atsc3_service_selector.block.yml
-        grc/atsc3_av_player.block.yml
-        grc/atsc3_l1_monitor.block.yml
-        grc/atsc3_service_guide.block.yml
-        grc/atsc3_lock_supervisor.block.yml
+    install(FILES ${BLOCKS_GRC}
         DESTINATION share/gnuradio/grc/blocks
     )
 endif()

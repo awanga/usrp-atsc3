@@ -37,10 +37,8 @@ from gnuradio.atsc3.atsc3_python import (
     alp_demux,
     route_parser,
     service_selector,
-    av_player,
     l1_monitor,
     service_guide,
-    PlayerState,
 )
 
 __all__ = [
@@ -55,8 +53,14 @@ __all__ = [
     "alp_demux",
     "route_parser",
     "service_selector",
-    "av_player",
     "l1_monitor",
     "service_guide",
-    "PlayerState",
 ]
+
+# av_player is built only with FFmpeg and GStreamer (av/CMakeLists.txt).
+try:
+    from gnuradio.atsc3.atsc3_python import av_player, PlayerState
+except ImportError:
+    pass
+else:
+    __all__ += ["av_player", "PlayerState"]

@@ -20,7 +20,9 @@ void bind_fec_decode(py::module_& m);
 void bind_alp_demux(py::module_& m);
 void bind_route_parser(py::module_& m);
 void bind_service_selector(py::module_& m);
+#ifdef ATSC3_AV_PLAYER
 void bind_av_player(py::module_& m);
+#endif
 void bind_l1_monitor(py::module_& m);
 void bind_service_guide(py::module_& m);
 
@@ -60,7 +62,9 @@ This module provides blocks for receiving ATSC 3.0 broadcast signals:
     bind_alp_demux(m);
     bind_route_parser(m);
     bind_service_selector(m);
+#ifdef ATSC3_AV_PLAYER
     bind_av_player(m);
+#endif
     bind_l1_monitor(m);
     bind_service_guide(m);
 }
