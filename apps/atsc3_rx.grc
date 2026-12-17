@@ -151,16 +151,99 @@ blocks:
     coordinate: [456, 152.0]
     rotation: 0
     state: enabled
-- name: samp_rate
+- name: bootstrap_rate
   id: variable
   parameters:
-    comment: ''
+    comment: 'A/321 bootstrap rate'
     value: 6.144e6
   states:
     bus_sink: false
     bus_source: false
     bus_structure: null
     coordinate: [192, 32.0]
+    rotation: 0
+    state: enabled
+- name: master_clock
+  id: variable
+  parameters:
+    comment: 'N2x0 master clock (fixed; the USRP block passes clock_rate as text)'
+    value: 100e6
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [296, 32.0]
+    rotation: 0
+    state: enabled
+- name: usrp_decim
+  id: variable
+  parameters:
+    comment: 'N2x0 rates are master_clock / integer; 8 gives 12.5 MS/s, room for the 6.912 MS/s post-bootstrap rate'
+    value: 8
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [400, 32.0]
+    rotation: 0
+    state: enabled
+- name: usrp_rate
+  id: variable
+  parameters:
+    comment: ''
+    value: master_clock / usrp_decim
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [504, 32.0]
+    rotation: 0
+    state: enabled
+- name: bootstrap_resampling
+  id: variable
+  parameters:
+    comment: 'exact usrp_rate -> bootstrap_rate ratio (1536/3125 at 12.5 MS/s)'
+    value: Fraction(int(bootstrap_rate) * usrp_decim, int(master_clock))
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [608, 32.0]
+    rotation: 0
+    state: enabled
+- name: import_fraction
+  id: import
+  parameters:
+    alias: ''
+    comment: ''
+    imports: from fractions import Fraction
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [712, 32.0]
+    rotation: 0
+    state: enabled
+- name: rational_resampler_0
+  id: rational_resampler_xxx
+  parameters:
+    affinity: ''
+    alias: ''
+    comment: 'To the bootstrap rate. Passband +-2.4 MHz covers the
+      bootstrap (+-2.25 MHz) and CFO; stopband 2.8 MHz'
+    decim: bootstrap_resampling.denominator
+    fbw: '0'
+    interp: bootstrap_resampling.numerator
+    maxoutbuf: '0'
+    minoutbuf: '0'
+    taps: firdes.low_pass(bootstrap_resampling.numerator, usrp_rate * bootstrap_resampling.numerator,
+      2.6e6, 0.4e6)
+    type: ccf
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [160, 344.0]
     rotation: 0
     state: enabled
 - name: service_id
@@ -588,7 +671,7 @@ blocks:
     autoscale: 'False'
     average: '1.0'
     axislabels: 'True'
-    bw: samp_rate
+    bw: usrp_rate
     color1: '"blue"'
     color10: '"dark blue"'
     color2: '"red"'
@@ -779,7 +862,7 @@ blocks:
     ant7: RX2
     ant8: RX2
     ant9: RX2
-    bw0: samp_rate
+    bw0: '0'
     bw1: '0'
     bw10: '0'
     bw11: '0'
@@ -1152,7 +1235,7 @@ blocks:
     rx_agc7: Default
     rx_agc8: Default
     rx_agc9: Default
-    samp_rate: samp_rate
+    samp_rate: usrp_rate
     sd_spec0: ''
     sd_spec1: ''
     sd_spec2: ''
@@ -1201,7 +1284,8 @@ connections:
 - [atsc3_service_selector_0, '1', atsc3_av_player_0, '1']
 - [atsc3_time_deinterleaver_0, '0', atsc3_fec_decode_0, '0']
 - [blocks_char_to_float_0, '0', qtgui_histogram_sink_0, '0']
-- [uhd_usrp_source_0, '0', atsc3_bootstrap_detect_0, '0']
+- [rational_resampler_0, '0', atsc3_bootstrap_detect_0, '0']
+- [uhd_usrp_source_0, '0', rational_resampler_0, '0']
 - [uhd_usrp_source_0, '0', qtgui_freq_sink_0, '0']
 
 metadata:
