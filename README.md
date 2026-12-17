@@ -41,8 +41,11 @@
 **TVRX Tuning Range:** 50–860 MHz covers all US ATSC 3.0 broadcast channels
 (UHF 14–69: 470–806 MHz; VHF 7–13: 174–216 MHz).
 
-**Sample Rate:** 6.25 MS/s complex (minimum); 12.5 MS/s recommended for
-guard-band headroom. N210 FPGA can sustain 25 MS/s over GigE.
+**Sample Rate:** 12.5 MS/s complex (100 MHz / 8), as used by
+`atsc3_rx.grc` and `capture_iq.py`. N2x0 rates are 100 MHz divided by an
+integer, and the rate must exceed the post-bootstrap rate (6.912 MS/s for
+a 6 MHz channel, A/322 9.1), so 6.25 MS/s (100 MHz / 16) is too low. N210
+FPGA can sustain 25 MS/s over GigE.
 
 ---
 
@@ -62,6 +65,9 @@ guard-band headroom. N210 FPGA can sustain 25 MS/s over GigE.
 | GStreamer             | ≥ 1.16      | Live A/V playback pipeline             |
 | libgst-plugins-bad    | ≥ 1.16      | HEVC GStreamer elements                |
 | Python                | ≥ 3.8       | Tooling, GRC, scanner CLI             |
+
+The `av_player` block is built only when both FFmpeg and GStreamer
+development packages are found; configure reports when it is skipped.
 
 ### Optional / Post-MVP
 
@@ -136,7 +142,7 @@ RF In (6 MHz channel)
       ▼
 ┌──────────────────┐   hal/IQSource
 │  RF Frontend     │   set_freq(), set_gain(), set_rate(); AGC loop
-│  (TVRX/UHD)      │   N210: 6.25 MS/s
+│  (TVRX/UHD)      │   N210: 12.5 MS/s
 └──────┬───────────┘
        ▼
 ┌──────────────────┐   lib/dsp/resampler
@@ -342,12 +348,17 @@ in each block's header as:
 
 ### `apps/` — Applications
 
-- `atsc3_rx.grc` — GRC flowgraph; USRP source → full decode pipeline → metrics
-  display. Parameters: center frequency, gain.
+- `atsc3_rx.grc` — GRC flowgraph; USRP source at 12.5 MS/s → rational
+  resampler to 6.144 MS/s → `bootstrap_detect` → decode blocks → metrics
+  display. The decode blocks are not yet joined into a working receiver
+  (see Signal Chain). On-screen controls: center frequency (MHz), RF gain,
+  volume, service ID.
 - `scanner.py` — CLI channel scanner; tunes each channel of
   `config/channel_plan_us.json` and reports whether an A/321 bootstrap is
   present (matched filter shared with `capture_iq.py`), with level, bootstrap
-  SNR, CFO and occupied bandwidth. L1, services and MER are not measured
+  SNR, CFO and occupied bandwidth. SNR is the bootstrap's power over the
+  noise in its 4.5 MHz band, measured from symbol 0's own repetitions
+  (A/321 5.4.1), so multipath echoes count as signal. L1, services and MER are not measured
   until the receive chain is wired.
 - `capture_iq.py` — Captures verified SigMF fixtures for the replay tests
   (`--scan`, `--channel N`, `--verify FILE`).
@@ -425,11 +436,21 @@ cmake --build . -j$(nproc) --target atsc3_fxp_tests
 
 ### Receive a Channel
 
+The flowgraph is a Qt GUI; set the channel's center frequency (e.g.
+557 MHz for channel 28) and RF gain with its on-screen controls. The USRP
+address is the source block's `dev_addr` (`addr=192.168.10.2`).
+
 ```bash
-# Tune to ATSC 3.0 channel 28 (557 MHz center)
+# After cmake --install
 gnuradio-companion apps/atsc3_rx.grc
-# Or headless:
-python3 apps/atsc3_rx.py --freq 557e6 --gain 30
+
+# From the build tree, without installing
+GRC_BLOCKS_PATH=$PWD/blocks/grc PYTHONPATH=$PWD/build/python \
+    gnuradio-companion apps/atsc3_rx.grc
+
+# Or generate the Python and run it directly
+GRC_BLOCKS_PATH=$PWD/blocks/grc grcc -o build/apps apps/atsc3_rx.grc
+PYTHONPATH=$PWD/build/python python3 build/apps/atsc3_rx.py
 ```
 
 ### Scan for Channels
@@ -457,7 +478,9 @@ ctest --output-on-failure -j$(nproc)
 # Unit tests only (no hardware needed)
 ctest -L unit
 
-# Integration tests (uses IQ replay; no hardware needed)
+# Integration tests (uses IQ replay; no hardware needed). Includes
+# e2e_offline_test.py, which runs the GNU Radio blocks on the captures
+# through build/python, and a grcc check of atsc3_rx.grc
 ctest -L integration
 ```
 
