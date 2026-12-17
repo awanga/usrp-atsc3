@@ -57,3 +57,17 @@ if(TARGET atsc3_python)
                SKIP_RETURN_CODE 77
                TIMEOUT 1800)
 endif()
+
+# The receiver flowgraph must stay loadable: grcc validates every block,
+# parameter and connection against GNU Radio's and this module's block
+# definitions and generates the Python.
+find_program(GRCC_EXECUTABLE grcc)
+if(GRCC_EXECUTABLE AND TARGET gnuradio-atsc3)
+  add_test(NAME atsc3_rx_grc_compiles
+           COMMAND ${GRCC_EXECUTABLE} -o ${CMAKE_CURRENT_BINARY_DIR}/grcc
+                   ${CMAKE_SOURCE_DIR}/apps/atsc3_rx.grc)
+  set_tests_properties(
+    atsc3_rx_grc_compiles
+    PROPERTIES LABELS "integration" ENVIRONMENT
+               "GRC_BLOCKS_PATH=${CMAKE_SOURCE_DIR}/blocks/grc")
+endif()
