@@ -48,7 +48,12 @@ set_target_properties(atsc3_python PROPERTIES
     CXX_STANDARD 17
     CXX_STANDARD_REQUIRED ON
     OUTPUT_NAME "atsc3_python"
+    # Build-tree package: with build/python on PYTHONPATH,
+    # `from gnuradio import atsc3` finds it (gnuradio uses extend_path).
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/python/gnuradio/atsc3
 )
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/../__init__.py
+    ${CMAKE_BINARY_DIR}/python/gnuradio/atsc3/__init__.py COPYONLY)
 
 # Install the compiled module to the gnuradio.atsc3 package directory
 install(TARGETS atsc3_python
