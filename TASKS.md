@@ -66,8 +66,7 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   there would test TVRX2 gain ranges, not the TVRX fix (d7ba6b0).
 - `atsc3_rx.grc`: N210 at 12.5 MS/s, resampled to 6.144 for bootstrap
   (56e1652); later blocks still get 6.144, not the post-bootstrap rate.
-  README (approval): "6.25 MS/s minimum" < 6.912; no `atsc3_rx.py` CLI.
-  Capture metas keep the old snr_db (~0 dB; 6badf2c fixed the estimator).
+  Never run against a live N210.
 - `main`/`develop` do not configure on this host (Boost 1.90 has no
   `boost_system`); verified by direct compiles.
 - The equalizer needs the Q30 registers (`cfg_min_mag_sq_q30`,
