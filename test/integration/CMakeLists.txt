@@ -42,3 +42,18 @@ foreach(test_source ${INTEGRATION_TEST_SOURCES})
   # Register with CTest
   gtest_discover_tests(${test_name} PROPERTIES LABELS "integration")
 endforeach()
+
+# Offline end-to-end test: GNU Radio blocks on every capture in
+# test/captures, through the build tree's Python module. Skips (77) when
+# no capture has been fetched.
+if(TARGET atsc3_python)
+  add_test(NAME e2e_offline_test
+           COMMAND ${Python3_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/e2e_offline_test.py)
+  set_tests_properties(
+    e2e_offline_test
+    PROPERTIES LABELS "integration"
+               ENVIRONMENT "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+               SKIP_RETURN_CODE 77
+               TIMEOUT 1800)
+endif()

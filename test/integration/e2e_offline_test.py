@@ -4,408 +4,296 @@
 """
 e2e_offline_test.py — End-to-end offline receiver test
 
-Tests the complete ATSC 3.0 signal chain using recorded IQ data:
-  IQ file → Bootstrap → OFDM → Equalization → Demapper → Deinterleaver →
-  FEC → ALP Demux → ROUTE Parser → Service Discovery
+Runs the receiver's GNU Radio blocks on recorded IQ captures and checks
+each stage against the capture's own annotations. The target chain is
 
-This is the MVP gate test for offline verification.
+  IQ file -> Bootstrap -> OFDM -> Equalization -> Demapper ->
+  Deinterleaver -> FEC -> ALP Demux -> ROUTE Parser -> Service Discovery
+
+Stages run today:
+  - gr_bootstrap: file source -> GNU Radio rational resampler to
+    6.144 MS/s -> atsc3.bootstrap_detect. Every bootstrap annotated in
+    the .sigmf-meta (capture_iq.py's A/321 matched filter, independent of
+    the block) must get one "bootstrap_start" tag at its position, with a
+    "cfo_hz" tag close to the annotated CFO, and no tag may be unmatched.
+  - gr_blocks: the module exports every receiver block.
+The stages after the bootstrap are listed as not run until the receive
+chain (L1-Basic onwards) is wired; this is not yet the MVP gate.
+
+Exit status: 0 all stages run passed, 1 a stage failed, 77 no capture.
+Needs the build tree's Python module: run with build/python on
+PYTHONPATH (ctest does this), or after `cmake --install`.
 """
 
 import argparse
 import json
 import os
 import sys
+import time
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
 
-# Add build directory to path for gnuradio.atsc3
-build_dir = Path(__file__).parent.parent.parent / "build"
-if (build_dir / "blocks").exists():
-    sys.path.insert(0, str(build_dir / "python"))
+# gnuradio extends its package path when first imported, so the build
+# tree must be on sys.path before that.
+build_python = Path(__file__).resolve().parent.parent.parent / "build" / "python"
+if (build_python / "gnuradio" / "atsc3").is_dir():
+    sys.path.insert(0, str(build_python))
 
 try:
-    from gnuradio import atsc3
+    import pmt
+    from gnuradio import atsc3, blocks, filter, gr
+    from gnuradio.filter import firdes
 
-    GR_AVAILABLE = True
+    GR_IMPORT_ERROR = None
 except ImportError as e:
-    print(f"WARNING: GNU Radio not available: {e}")
-    GR_AVAILABLE = False
+    GR_IMPORT_ERROR = str(e)
+
+BOOTSTRAP_RATE_HZ = 6.144e6
+# bootstrap_detect passes its input through kLatency samples late and tags
+# the output item that carries the start of symbol 0
+# (blocks/atsc3_bootstrap_detect.h).
+BLOCK_LATENCY = 8192
+SYMBOL0_LEN = 3072  # A/321: 3072 samples at 6.144 MS/s
+# The block reports a bootstrap a few samples after symbol 0 ends.
+DETECTION_MARGIN = 2 * SYMBOL0_LEN
+# Bootstrap passband +-2.25 MHz plus CFO; the transition ends below the
+# 3.072 MHz output Nyquist.
+RESAMPLER_CUTOFF_HZ = 2.6e6
+RESAMPLER_TRANSITION_HZ = 0.4e6
+# Output samples. The tag is the detector's timing, before BootstrapDecoder
+# refines it; multipath moves the repetition peak off the matched filter's
+# strongest path (up to 3.4 samples on ch33). A false trigger on a later
+# bootstrap symbol would be 3072 samples off.
+TIMING_TOLERANCE = 16.0
+CFO_TOLERANCE_HZ = 50.0
+
+RECEIVER_BLOCKS = [
+    "bootstrap_detect",
+    "ofdm_demod",
+    "channel_eq",
+    "constellation_demapper",
+    "cell_deinterleaver",
+    "freq_deinterleaver",
+    "time_deinterleaver",
+    "fec_decode",
+    "alp_demux",
+    "route_parser",
+    "service_guide",
+    "service_selector",
+    "l1_monitor",
+]
+OPTIONAL_BLOCKS = {"av_player": "needs FFmpeg and GStreamer at build time"}
+NOT_RUN = [
+    "bootstrap decode (A/321 signaling)",
+    "L1-Basic / L1-Detail",
+    "OFDM data symbols and equalization",
+    "demap, de-interleave, LDPC/BCH",
+    "ALP demux, ROUTE, service discovery",
+]
 
 
-def load_sigmf_capture(data_path: str) -> tuple:
-    """Load SigMF capture file and return samples and metadata."""
-    meta_path = data_path.replace(".sigmf-data", ".sigmf-meta")
-
-    # Load metadata
-    metadata = {}
-    if os.path.exists(meta_path):
-        with open(meta_path) as f:
-            metadata = json.load(f)
-
-    sample_rate = metadata.get("global", {}).get("core:sample_rate", 6.25e6)
-    center_freq = 0.0
-    if "captures" in metadata and len(metadata["captures"]) > 0:
-        center_freq = metadata["captures"][0].get("core:frequency", 0.0)
-
-    # Load samples
-    samples = np.fromfile(data_path, dtype=np.complex64)
-
-    return samples, sample_rate, center_freq, metadata
+def load_sigmf(data_path: str) -> tuple:
+    """(samples as a read-only memmap, metadata) of a SigMF capture."""
+    with open(data_path.replace(".sigmf-data", ".sigmf-meta")) as f:
+        meta = json.load(f)
+    dtype = meta["global"]["core:datatype"]
+    if dtype != "cf32_le":
+        raise ValueError(f"unsupported core:datatype {dtype}")
+    return np.memmap(data_path, dtype=np.complex64, mode="r"), meta
 
 
-def test_bootstrap_detection(samples: np.ndarray, sample_rate: float) -> dict:
-    """Test bootstrap detection on IQ samples."""
-    print("\n=== Testing Bootstrap Detection ===")
+def is_lfs_pointer(path: Path) -> bool:
+    with open(path, "rb") as f:
+        return f.read(40).startswith(b"version https://git-lfs")
 
-    # Import from lib
-    sys.path.insert(0, str(build_dir / "lib"))
 
-    # Use simple Schmidl-Cox autocorrelation
-    bootstrap_len = 4096
-    half_len = bootstrap_len // 2
+def run_bootstrap_flowgraph(data_path: str, fs: float) -> tuple:
+    """Run the resampler and bootstrap_detect; (tags, resampler delay)."""
 
-    # Search first 500k samples
-    search_len = min(500000, len(samples) - bootstrap_len)
+    class TagSink(gr.sync_block):
+        def __init__(self):
+            gr.sync_block.__init__(self, "tag_sink", [np.complex64], None)
+            self.tags = []
 
-    best_metric = 0.0
-    best_idx = 0
-    best_cfo = 0.0
+        def work(self, input_items, output_items):
+            n = len(input_items[0])
+            for t in self.get_tags_in_window(0, 0, n):
+                key = pmt.symbol_to_string(t.key)
+                self.tags.append((t.offset, key, pmt.to_double(t.value)))
+            return n
 
-    # Compute metric over search window
-    for offset in range(0, search_len, 100):  # Coarse search first
-        first_half = samples[offset : offset + half_len]
-        second_half = samples[offset + half_len : offset + bootstrap_len]
+    ratio = Fraction(int(BOOTSTRAP_RATE_HZ), int(round(fs)))
+    interp, decim = ratio.numerator, ratio.denominator
+    taps = firdes.low_pass(
+        interp, fs * interp, RESAMPLER_CUTOFF_HZ, RESAMPLER_TRANSITION_HZ
+    )
+    # Group delay at the output rate. rational_resampler keeps one phase's
+    # taps of input history, which advances its output by that many
+    # input samples.
+    taps_per_phase = -(-len(taps) // interp)
+    delay = (len(taps) - 1) / 2 / decim - (taps_per_phase - 1) * float(ratio)
 
-        # Autocorrelation
-        P = np.sum(first_half * np.conj(second_half))
-        R = np.sum(np.abs(second_half) ** 2)
+    tb = gr.top_block()
+    src = blocks.file_source(gr.sizeof_gr_complex, data_path, False)
+    resampler = filter.rational_resampler_ccc(interp, decim, [complex(t) for t in taps])
+    detect = atsc3.bootstrap_detect(0.02)
+    sink = TagSink()
+    tb.connect(src, resampler, detect, sink)
+    tb.run()
+    return sink.tags, delay
 
-        if R > 0:
-            metric = np.abs(P) ** 2 / (R**2 + 1e-10)
-        else:
-            metric = 0.0
 
-        if metric > best_metric:
-            best_metric = metric
-            best_idx = offset
-            # CFO estimate from phase of correlation
-            best_cfo = np.angle(P) * sample_rate / (2 * np.pi * half_len)
+def check_gr_bootstrap(data_path: str, samples, meta: dict) -> dict:
+    """bootstrap_detect's tags against the capture's bootstrap annotations."""
+    print("\n=== GNU Radio bootstrap_detect ===")
+    if GR_IMPORT_ERROR:
+        print(f"  ERROR: GNU Radio module not importable: {GR_IMPORT_ERROR}")
+        return {"success": False, "error": GR_IMPORT_ERROR}
 
-    # Fine search around best
-    for offset in range(max(0, best_idx - 100), min(search_len, best_idx + 100)):
-        first_half = samples[offset : offset + half_len]
-        second_half = samples[offset + half_len : offset + bootstrap_len]
+    fs = float(meta["global"]["core:sample_rate"])
+    rate = BOOTSTRAP_RATE_HZ / fs
+    start = time.monotonic()
+    tags, delay = run_bootstrap_flowgraph(data_path, fs)
+    print(f"  Flowgraph ran in {time.monotonic() - start:.1f} s")
 
-        P = np.sum(first_half * np.conj(second_half))
-        R = np.sum(np.abs(second_half) ** 2)
+    starts = {o: v for o, k, v in tags if k == "bootstrap_start"}
+    cfos = {o: v for o, k, v in tags if k == "cfo_hz"}
+    n_out = len(samples) * rate
+    expected = []
+    for a in meta.get("annotations", []):
+        if "atsc3:cfo_hz" not in a:
+            continue
+        at = a["core:sample_start"] * rate + delay
+        if at + SYMBOL0_LEN + DETECTION_MARGIN <= n_out:
+            expected.append((at + BLOCK_LATENCY, a["atsc3:cfo_hz"]))
+    if not expected:
+        print("  ERROR: no bootstrap annotation in the .sigmf-meta")
+        return {"success": False, "error": "no annotations"}
 
-        if R > 0:
-            metric = np.abs(P) ** 2 / (R**2 + 1e-10)
-        else:
-            metric = 0.0
+    errors = []
+    matched = set()
+    timing, cfo_err = [], []
+    for at, ann_cfo in expected:
+        near = [o for o in starts if abs(o - at) <= TIMING_TOLERANCE]
+        if len(near) != 1:
+            errors.append(f"{len(near)} tags near output sample {at:.1f}")
+            continue
+        o = near[0]
+        matched.add(o)
+        timing.append(o - at)
+        if o not in cfos:
+            errors.append(f"no cfo_hz tag at {o}")
+            continue
+        cfo_err.append(cfos[o] - ann_cfo)
+        if abs(cfo_err[-1]) > CFO_TOLERANCE_HZ:
+            errors.append(f"CFO {cfos[o]:.1f} Hz at {o}, annotated {ann_cfo:.1f} Hz")
+    for o in sorted(set(starts) - matched):
+        errors.append(f"unannotated bootstrap_start at {o}")
 
-        if metric > best_metric:
-            best_metric = metric
-            best_idx = offset
-            best_cfo = np.angle(P) * sample_rate / (2 * np.pi * half_len)
-
-    detected = best_metric > 0.6
-
-    print(f"  Sample index: {best_idx}")
-    print(f"  CFO estimate: {best_cfo:.1f} Hz")
-    print(f"  Metric: {best_metric:.3f}")
-    print(f"  Detected: {'YES' if detected else 'NO'}")
-
+    metrics = [starts[o] for o in matched]
+    print(f"  Annotated bootstraps: {len(expected)}, tagged: {len(starts)}")
+    if timing:
+        print(
+            f"  Timing vs annotation: {min(timing):+.2f} .. {max(timing):+.2f} samples"
+        )
+    if cfo_err:
+        print(
+            f"  CFO vs annotation: {min(cfo_err):+.1f} .. {max(cfo_err):+.1f} Hz"
+            f" (tag CFO mean {np.mean([cfos[o] for o in matched]):.1f} Hz)"
+        )
+    if metrics:
+        print(f"  Metric: {min(metrics):.3f} .. {max(metrics):.3f}")
+    for e in errors[:10]:
+        print(f"  ERROR: {e}")
     return {
-        "detected": detected,
-        "sample_index": best_idx,
-        "cfo_hz": best_cfo,
-        "metric": best_metric,
+        "success": not errors,
+        "annotated": len(expected),
+        "tagged": len(starts),
+        "errors": errors,
     }
 
 
-def test_frequency_correction(
-    samples: np.ndarray, cfo_hz: float, sample_rate: float
-) -> np.ndarray:
-    """Apply frequency correction to IQ samples."""
-    print("\n=== Applying Frequency Correction ===")
-
-    t = np.arange(len(samples)) / sample_rate
-    correction = np.exp(-1j * 2 * np.pi * cfo_hz * t)
-    corrected = samples * correction.astype(np.complex64)
-
-    print(f"  Corrected CFO: {cfo_hz:.1f} Hz")
-
-    return corrected
-
-
-def test_ofdm_demod(
-    samples: np.ndarray, bootstrap_idx: int, sample_rate: float
-) -> dict:
-    """Test OFDM demodulation: CP removal and FFT."""
-    print("\n=== Testing OFDM Demodulation ===")
-
-    fft_size = 8192
-    cp_length = 1024  # Default for 8K
-    symbol_len = fft_size + cp_length
-
-    # Start after bootstrap
-    first_symbol = bootstrap_idx + 4096 + cp_length
-    available = len(samples) - first_symbol
-    num_symbols = available // symbol_len
-
-    print(f"  FFT size: {fft_size}")
-    print(f"  CP length: {cp_length}")
-    print(f"  Available symbols: {num_symbols}")
-
-    if num_symbols < 5:
-        print("  ERROR: Not enough symbols for demodulation")
-        return {"success": False, "symbols": 0}
-
-    # Demodulate first 10 symbols
-    freq_symbols = []
-    for sym in range(min(10, num_symbols)):
-        offset = first_symbol + sym * symbol_len + cp_length  # Skip CP
-        time_data = samples[offset : offset + fft_size]
-
-        if len(time_data) < fft_size:
-            break
-
-        # FFT
-        freq_data = np.fft.fft(time_data)
-        freq_data = np.fft.fftshift(freq_data)  # Center DC
-        freq_symbols.append(freq_data)
-
-    # Compute average power per subcarrier
-    if freq_symbols:
-        avg_power = np.mean([np.abs(s) ** 2 for s in freq_symbols], axis=0)
-        total_power_db = 10 * np.log10(np.mean(avg_power) + 1e-20)
-        peak_power_db = 10 * np.log10(np.max(avg_power) + 1e-20)
-
-        print(f"  Symbols processed: {len(freq_symbols)}")
-        print(f"  Average power: {total_power_db:.1f} dB")
-        print(f"  Peak power: {peak_power_db:.1f} dB")
-
-        return {
-            "success": True,
-            "symbols": len(freq_symbols),
-            "avg_power_db": total_power_db,
-            "freq_data": freq_symbols,
-        }
-
-    return {"success": False, "symbols": 0}
+def check_gr_blocks() -> dict:
+    """The module exports every receiver block."""
+    print("\n=== GNU Radio block availability ===")
+    if GR_IMPORT_ERROR:
+        print(f"  ERROR: GNU Radio module not importable: {GR_IMPORT_ERROR}")
+        return {"success": False, "missing": RECEIVER_BLOCKS}
+    missing = [b for b in RECEIVER_BLOCKS if not hasattr(atsc3, b)]
+    for b in RECEIVER_BLOCKS:
+        print(f"  [{'MISSING' if b in missing else 'OK'}] {b}")
+    for b, why in OPTIONAL_BLOCKS.items():
+        state = "OK" if hasattr(atsc3, b) else f"not built: {why}"
+        print(f"  [{state}] {b}")
+    return {"success": not missing, "missing": missing}
 
 
-def test_constellation_quality(freq_symbols: list) -> dict:
-    """Estimate constellation quality from frequency domain data."""
-    print("\n=== Testing Constellation Quality ===")
-
-    if not freq_symbols:
-        return {"success": False}
-
-    # Look at data subcarriers (exclude guards)
-    fft_size = len(freq_symbols[0])
-    guard = fft_size // 8  # Approximate guard band
-    data_start = guard
-    data_end = fft_size - guard
-
-    all_data = []
-    for sym in freq_symbols:
-        data = sym[data_start:data_end]
-        all_data.extend(data)
-
-    all_data = np.array(all_data)
-
-    # Normalize
-    mean_power = np.mean(np.abs(all_data) ** 2)
-    if mean_power > 0:
-        normalized = all_data / np.sqrt(mean_power)
-    else:
-        normalized = all_data
-
-    # Estimate EVM (assuming QPSK for baseline)
-    # QPSK ideal points: ±1±1j / sqrt(2)
-    qpsk_points = np.array([1 + 1j, 1 - 1j, -1 + 1j, -1 - 1j]) / np.sqrt(2)
-
-    errors = []
-    for s in normalized:
-        min_dist = min(np.abs(s - p) for p in qpsk_points)
-        errors.append(min_dist)
-
-    evm_rms = np.sqrt(np.mean(np.array(errors) ** 2))
-    evm_db = 20 * np.log10(evm_rms + 1e-10)
-
-    print(f"  Data subcarriers: {data_end - data_start}")
-    print(f"  Samples analyzed: {len(all_data)}")
-    print(f"  EVM (assuming QPSK): {evm_db:.1f} dB ({evm_rms*100:.1f}%)")
-
-    # Note: actual modulation may differ - this is a rough estimate
-    return {"success": True, "evm_db": evm_db, "evm_percent": evm_rms * 100}
-
-
-def test_gr_blocks_available() -> dict:
-    """Test that all required GNU Radio blocks are available."""
-    print("\n=== Testing GNU Radio Block Availability ===")
-
-    if not GR_AVAILABLE:
-        print("  ERROR: GNU Radio not available")
-        return {"success": False, "available": []}
-
-    required_blocks = [
-        "bootstrap_detect",
-        "ofdm_demod",
-        "channel_eq",
-        "constellation_demapper",
-        "cell_deinterleaver",
-        "freq_deinterleaver",
-        "time_deinterleaver",
-        "fec_decode",
-        "alp_demux",
-        "route_parser",
-        "service_guide",
-        "service_selector",
-        "l1_monitor",
-        "av_player",
-    ]
-
-    available = []
-    missing = []
-
-    for block in required_blocks:
-        if hasattr(atsc3, block):
-            available.append(block)
-            print(f"  [OK] {block}")
-        else:
-            missing.append(block)
-            print(f"  [MISSING] {block}")
-
-    return {"success": len(missing) == 0, "available": available, "missing": missing}
-
-
-def run_offline_test(capture_file: str, verbose: bool = False) -> dict:
-    """Run complete offline end-to-end test."""
-    results = {"capture_file": capture_file, "tests": {}, "overall_success": False}
-
-    print("=" * 60)
-    print("ATSC 3.0 End-to-End Offline Test")
+def run_offline_test(capture_file: str) -> dict:
+    """Run every stage on one capture."""
     print("=" * 60)
     print(f"Capture: {capture_file}")
-
-    # Load capture
-    try:
-        samples, sample_rate, center_freq, metadata = load_sigmf_capture(capture_file)
-        print(f"Samples: {len(samples):,} ({len(samples)/sample_rate:.2f}s)")
-        print(f"Sample rate: {sample_rate/1e6:.3f} MS/s")
-        print(f"Center freq: {center_freq/1e6:.3f} MHz")
-
-        # Validation metadata
-        validation = metadata.get("global", {}).get("atsc3:validation", {})
-        if validation:
-            print(f"SNR estimate: {validation.get('snr_estimate_db', 'N/A'):.1f} dB")
-    except Exception as e:
-        print(f"ERROR loading capture: {e}")
-        return results
-
-    # Test 1: Bootstrap detection
-    bootstrap_result = test_bootstrap_detection(samples, sample_rate)
-    results["tests"]["bootstrap"] = bootstrap_result
-
-    if not bootstrap_result["detected"]:
-        print("\nFAILED: Bootstrap not detected")
-        return results
-
-    # Test 2: Frequency correction
-    corrected = test_frequency_correction(
-        samples, bootstrap_result["cfo_hz"], sample_rate
+    samples, meta = load_sigmf(capture_file)
+    fs = float(meta["global"]["core:sample_rate"])
+    print(
+        f"Samples: {len(samples):,} ({len(samples) / fs:.2f} s at {fs / 1e6:.3f} MS/s)"
     )
-    results["tests"]["freq_correction"] = {"success": True}
+    hw = meta["global"].get("core:hw")
+    if hw:
+        print(f"Hardware: {hw}")
 
-    # Test 3: OFDM demodulation
-    ofdm_result = test_ofdm_demod(
-        corrected, bootstrap_result["sample_index"], sample_rate
-    )
-    results["tests"]["ofdm_demod"] = ofdm_result
-
-    if not ofdm_result["success"]:
-        print("\nFAILED: OFDM demodulation failed")
-        return results
-
-    # Test 4: Constellation quality
-    const_result = test_constellation_quality(ofdm_result.get("freq_data", []))
-    results["tests"]["constellation"] = const_result
-
-    # Test 5: GNU Radio blocks
-    gr_result = test_gr_blocks_available()
-    results["tests"]["gr_blocks"] = gr_result
-
-    # Summary
-    print("\n" + "=" * 60)
-    print("TEST SUMMARY")
-    print("=" * 60)
-
-    all_passed = True
-    for test_name, test_result in results["tests"].items():
-        success = test_result.get("success", test_result.get("detected", False))
-        status = "PASS" if success else "FAIL"
-        print(f"  {test_name}: {status}")
-        if not success:
-            all_passed = False
-
-    results["overall_success"] = all_passed
-
-    if all_passed:
-        print("\n*** ALL TESTS PASSED ***")
-    else:
-        print("\n*** SOME TESTS FAILED ***")
-
+    results = {
+        "capture_file": capture_file,
+        "tests": {
+            "gr_bootstrap": check_gr_bootstrap(capture_file, samples, meta),
+            "gr_blocks": check_gr_blocks(),
+        },
+        "not_run": NOT_RUN,
+    }
+    results["success"] = all(t["success"] for t in results["tests"].values())
+    print("\nSummary:")
+    for name, r in results["tests"].items():
+        print(f"  {name}: {'PASS' if r['success'] else 'FAIL'}")
+    for name in NOT_RUN:
+        print(f"  {name}: NOT RUN (not wired yet)")
     return results
 
 
-def main():
-    parser = argparse.ArgumentParser(description="ATSC 3.0 End-to-End Offline Test")
-    parser.add_argument("capture", nargs="?", help="IQ capture file (.sigmf-data)")
-    parser.add_argument("--verbose", "-v", action="store_true", help="Verbose output")
-    parser.add_argument("--json", "-j", action="store_true", help="Output JSON results")
+def main() -> int:
+    parser = argparse.ArgumentParser(description="ATSC 3.0 end-to-end offline test")
+    parser.add_argument(
+        "captures", nargs="*", help="IQ captures (.sigmf-data); default: test/captures"
+    )
+    parser.add_argument("--json", "-j", action="store_true", help="print JSON results")
     args = parser.parse_args()
 
-    # Find capture file
-    capture_file = args.capture
-    if not capture_file:
-        # Check for test captures
-        captures_dir = Path(__file__).parent.parent / "captures"
-        if captures_dir.exists():
-            captures = list(captures_dir.glob("*.sigmf-data"))
-            if captures:
-                capture_file = str(captures[0])
-                print(f"Using default capture: {capture_file}")
+    captures = args.captures
+    if not captures:
+        captures_dir = Path(__file__).resolve().parent.parent / "captures"
+        captures = [
+            str(p)
+            for p in sorted(captures_dir.glob("*.sigmf-data"))
+            if not is_lfs_pointer(p)
+        ]
+    if not captures:
+        print("No IQ captures found (git-lfs pointers are ignored; run `git lfs pull`)")
+        return 77
+    for c in captures:
+        if not os.path.exists(c):
+            print(f"ERROR: no such capture: {c}")
+            return 1
 
-    if not capture_file or not os.path.exists(capture_file):
-        print("ERROR: No capture file specified or found")
-        print("Usage: e2e_offline_test.py <capture.sigmf-data>")
-        sys.exit(1)
-
-    results = run_offline_test(capture_file, args.verbose)
-
+    results = [run_offline_test(c) for c in captures]
     if args.json:
-        # Convert non-serializable items
-        def clean_for_json(obj):
-            if isinstance(obj, dict):
-                return {
-                    k: clean_for_json(v) for k, v in obj.items() if k != "freq_data"
-                }  # Exclude large arrays
-            elif isinstance(obj, (list, tuple)):
-                return [clean_for_json(v) for v in obj]
-            elif isinstance(obj, np.ndarray):
-                return None  # Exclude arrays
-            elif isinstance(obj, (np.floating, np.integer)):
-                return float(obj)
-            return obj
-
-        print(json.dumps(clean_for_json(results), indent=2))
-
-    sys.exit(0 if results["overall_success"] else 1)
+        print(json.dumps(results, indent=2))
+    ok = all(r["success"] for r in results)
+    print(
+        f"\nOverall: {'PASS' if ok else 'FAIL'} ({len(results)} capture(s));"
+        " stages after the bootstrap not run"
+    )
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
