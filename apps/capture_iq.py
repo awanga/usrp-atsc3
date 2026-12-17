@@ -119,6 +119,12 @@ ATSC3_OCCUPIED_HZ = (5.0e6, 6.5e6)  # 5.83 MHz at Cred 0, less with reduction
 MAX_LINE_FRACTION = 0.1
 MIN_LEVEL_DBFS = -20.0  # test_iq_replay SignalQualityMetrics floor
 MAX_CFO_SPREAD_HZ = 300.0  # estimator spread at -8 dB SNR is ~120 Hz
+BOOTSTRAP_BAND_HZ = ZC_LENGTH * BOOTSTRAP_RATE_HZ / BOOTSTRAP_FFT_SIZE  # 4.5 MHz
+MAX_SNR_DB = 40.0
+SNR_METHOD = (
+    "A/321 symbol-0 repetition (C at lag 2048, B at lag 504 +1 carrier), "
+    "bootstrap power over noise in its 4.5 MHz band, lines excised"
+)
 
 
 # =============================================================================
@@ -359,14 +365,77 @@ def find_bootstraps(
     major, minor, inverted = res["candidates"][ci]
     dets = res["detections"][ci]
     for d in dets:
-        m = min(d["metric"], 0.999)
-        d["snr_db"] = float(10 * np.log10(m * m / (1 - m * m)))
+        d["snr_db"] = repetition_snr(x, fs, d["sample_start"], d["cfo_hz"], inverted)
     return {
         "detections": dets,
+        "snr_db": float(np.median([d["snr_db"] for d in dets])) if dets else None,
         "version": f"{major}.{minor}" if dets else None,
         "inverted": bool(inverted) if dets else None,
         "max_metric": float(best_seen),
     }
+
+
+def repetition_snr(x, fs: float, start: int, cfo_hz: float, inverted: bool) -> float:
+    """SNR (dB) of the bootstrap whose symbol 0 starts at x[start].
+
+    Symbol 0 is C-A-B (A/321 5.4.1): C, the first 520 samples (at
+    6.144 MS/s), repeats 2048 samples later, and B, the last 504, repeats
+    the 504 samples before it one carrier (3 kHz) higher. Over those
+    windows the correlation of the received signal with itself, |P| / R
+    (R the mean energy of the two halves), is S / (S + N) for bootstrap
+    power S and noise N, so SNR = rho / (1 - rho). Echoes repeat as well,
+    so multipath counts as signal, unlike a matched filter's, which takes
+    echo energy for noise. Noise is counted in the bootstrap's 4.5 MHz
+    band: the samples are band-limited to it around the CFO, with
+    narrowband lines (which repeat at any lag) excised first.
+    """
+    n = CORR_FFT_SIZE
+    lo = min(max(start - n // 2, 0), max(len(x) - n, 0))
+    seg = np.zeros(n, dtype=np.complex128)
+    part = np.asarray(x[lo : lo + n], dtype=np.complex128)
+    seg[: len(part)] = part
+    if inverted:
+        seg = np.conj(seg)
+        cfo_hz = -cfo_hz
+    spec = np.fft.fft(seg)
+    BootstrapSearch.excise_lines(spec)
+    f = np.fft.fftfreq(n, 1.0 / fs)
+    spec[np.abs(f - cfo_hz) > BOOTSTRAP_BAND_HZ / 2] = 0
+    y = np.fft.ifft(spec)
+
+    scale = fs / BOOTSTRAP_RATE_HZ  # capture samples per bootstrap-rate sample
+    u = np.arange(n)
+
+    def delayed(lag):
+        """y, lag capture samples (fractional) later."""
+        return np.fft.ifft(spec * np.exp(-2j * np.pi * f * lag / fs))
+
+    def window(first, length, delayed, shift_hz):
+        """(|P|, R) of y over [first, first + length) against delayed."""
+        a = int(round(first))
+        b = int(round(first + length))
+        p = np.sum(
+            y[a:b]
+            * np.conj(delayed[a:b])
+            * np.exp(-2j * np.pi * shift_hz * u[a:b] / fs)
+        )
+        r = np.sum(np.abs(y[a:b]) ** 2 + np.abs(delayed[a:b]) ** 2) / 2
+        return abs(p), r
+
+    carrier_hz = BOOTSTRAP_RATE_HZ / BOOTSTRAP_FFT_SIZE
+    y_c = delayed(2048 * scale)
+    y_b = delayed(504 * scale)
+    best = 0.0
+    for k in range(-2, 3):  # the matched-filter start is good to a sample or so
+        s = start - lo + k
+        pc, rc = window(s + 2048 * scale, 520 * scale, y_c, 0.0)
+        pb, rb = window(s + 2568 * scale, 504 * scale, y_b, carrier_hz)
+        if rc + rb > 0:
+            best = max(best, (pc + pb) / (rc + rb))
+    if best <= 0:
+        return -MAX_SNR_DB
+    snr = best / (1 - best) if best < 1 else np.inf
+    return float(np.clip(10 * np.log10(snr), -MAX_SNR_DB, MAX_SNR_DB))
 
 
 # =============================================================================
@@ -501,7 +570,8 @@ def print_report(result: dict, fs: float):
     if dets:
         print(
             f"  Bootstraps: {len(dets)} (version {bs['version']}"
-            f"{', spectrum inverted' if bs['inverted'] else ''})"
+            f"{', spectrum inverted' if bs['inverted'] else ''}), "
+            f"median SNR {bs['snr_db']:.1f} dB in the 4.5 MHz bootstrap band"
         )
         for d in dets[:10]:
             print(
@@ -593,6 +663,8 @@ def validation_meta(result: dict) -> dict:
             "bootstrap_count": len(result["bootstrap"]["detections"]),
             "bootstrap_version": result["bootstrap"]["version"],
             "max_metric": result["bootstrap"]["max_metric"],
+            "snr_db": result["bootstrap"]["snr_db"],
+            "snr_method": SNR_METHOD,
             "threshold": DETECT_THRESHOLD,
             "warnings": result["warnings"],
             "errors": result["errors"],

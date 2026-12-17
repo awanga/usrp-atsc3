@@ -141,6 +141,56 @@ class TestBootstrapSearch(unittest.TestCase):
         self.assertTrue(any("clipping" in e for e in res["errors"]))
 
 
+class TestBootstrapSnr(unittest.TestCase):
+    """SNR = symbol-0 power over the noise in the bootstrap's band.
+
+    The noise is white with unit total power over FS, so the band holds
+    4.5 / 12.5 of it (1499 carriers x 3 kHz); the bootstrap is scaled so
+    that its received symbol-0 power, echo included, sets the SNR.
+    """
+
+    STARTS = [100_003, 3_000_001, 6_000_017]
+    BAND = 1499 * 3000.0
+
+    def capture(self, snr_db, echo=0.0, delay=25, tone_db=10.0, cfo_hz=1300.0):
+        rng = np.random.default_rng(11)
+        n = int(0.6 * FS)
+        x = (rng.standard_normal(n) + 1j * rng.standard_normal(n)) / np.sqrt(2)
+        burst = to_capture_rate(tx.bootstrap([0x08, 0x02, 0x25]))
+        burst = burst[: int(round(4 * 3072 * FS / 6.144e6))]
+        rx = burst.copy()
+        rx[delay:] += echo * burst[:-delay]
+        sym0 = int(round(3072 * FS / 6.144e6))
+        p_sym0 = np.mean(np.abs(rx[delay:sym0]) ** 2)
+        rx *= np.sqrt(10 ** (snr_db / 10) * (self.BAND / FS) / p_sym0)
+        for s in self.STARTS:
+            x[s : s + len(rx)] += rx
+        t = np.arange(n) / FS
+        x *= np.exp(2j * np.pi * cfo_hz * t)
+        x += np.sqrt(10 ** (tone_db / 10)) * np.exp(2j * np.pi * 1.0e6 * t)
+        return (0.03 * x).astype(np.complex64)
+
+    def check(self, x, snr_db):
+        res = capture_iq.analyze_capture(x, FS, 3)
+        dets = res["bootstrap"]["detections"]
+        self.assertEqual(len(dets), 3)
+        for d in dets:
+            self.assertAlmostEqual(d["snr_db"], snr_db, delta=1.0)
+        self.assertAlmostEqual(res["bootstrap"]["snr_db"], snr_db, delta=1.0)
+
+    def test_snr_in_the_bootstrap_band(self):
+        for snr_db in (0.0, 10.0, 20.0):
+            with self.subTest(snr_db=snr_db):
+                self.check(self.capture(snr_db), snr_db)
+
+    def test_echo_counts_as_signal(self):
+        # A 2 us echo at -4.4 dB is part of the received signal, not noise.
+        self.check(self.capture(10.0, echo=0.6), 10.0)
+
+    def test_inverted_spectrum(self):
+        self.check(np.conj(self.capture(10.0)), 10.0)
+
+
 class FakeStreamer:
     """Scripted rx_streamer: packets of (count, time offset, error)."""
 
