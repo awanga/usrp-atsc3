@@ -33,9 +33,10 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   pilot boosting +-1/A (lib and RTL, register map v0.4.0), preamble
   layout + demodulator, QPSK labels (Table C.1.1, lib and RTL); docs
   7af7544. Float 827/827 on the old synthetic captures, fxp unit 769/769;
-  integration 26/26 float and fxp on the 2026-12-13 ch25/ch33 captures
+  integration 27/27 float, 26/26 fxp on the 2026-12-13 ch25/ch33 captures
   (replay runs per capture; every annotated bootstrap detected, decoded,
-  framed). `LineExcisor` before bootstrap detect/decode (70d2dcf), marks
+  framed); `e2e_offline_test.py` runs the GR block on both (c6caaa0).
+  `LineExcisor` before bootstrap detect/decode (70d2dcf), marks
   lines on an averaged spectrum (5f77e4e); TVRX gain (d7ba6b0) and RSSI
   NaN (3caad98); GR `bootstrap_detect` block fixed (67c175c).
 - RTL done through 9.9 plus `cp_removal.v`; frame_sync/frame_correlator
@@ -63,9 +64,9 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
 - The ch25/ch33 captures (62b348e) were recorded on a TVRX2 under
   UHD 4.8 (`core:hw`), not the TVRX / UHD 3.15 target: `ctest -L hw`
   there would test TVRX2 gain ranges, not the TVRX fix (d7ba6b0).
-- `libgnuradio-atsc3` has unresolved `atsc3::av` symbols without
-  `atsc3_av` (no FFmpeg/GStreamer here): the Python module fails to
-  import; the block test compiles the block source in instead.
+- av_player is built only with FFmpeg + GStreamer (bbf8019), absent
+  here. The capture metas keep the old snr_db (~0 dB; 6badf2c fixed the
+  estimator). `atsc3_rx.grc` asks the N210 for 6.144 MS/s (not 100/N).
 - `main`/`develop` do not configure on this host (Boost 1.90 has no
   `boost_system`); verified by direct compiles.
 - The equalizer needs the Q30 registers (`cfg_min_mag_sq_q30`,
