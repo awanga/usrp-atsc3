@@ -21,6 +21,7 @@
 #include "framing/baseband_packet.h"
 #include "framing/frame_receiver.h"
 #include "framing/l1_decoder.h"
+#include "framing/stream_receiver.h"
 #include "line_excisor.h"
 #include "resampler.h"
 
@@ -826,6 +827,141 @@ TEST_P(IqReplayTest, PlpsDecodeFromConsecutiveFrames) {
     }
     std::cout << "robust PLP FEC Blocks checked: " << robust_blocks << std::endl;
     EXPECT_GT(frames, 0u);
+}
+
+// Test: the raw capture streamed through framing::StreamReceiver in fixed
+// chunks, with no timing from the annotations: each Frame's bootstrap must
+// land on an annotation (capture_iq.py's separate matched filter), every
+// complete Frame must decode, and the robust PLPs (QPSK, code rate 4/15 or
+// lower, see PlpsDecodeFromConsecutiveFrames) must pass BCH with a parsing
+// BBP header on every FEC Block. The input stops 10 ms after the bootstrap
+// of Frame kFrames, so that Frame is cut short and is not counted.
+TEST_P(IqReplayTest, StreamReceiverDecodesTheRawStream) {
+    if (!needs_resampling_) {
+        GTEST_SKIP() << "capture at the bootstrap rate (synthetic, no Preamble)";
+    }
+    constexpr size_t kFrames = 14;
+    ASSERT_GT(bootstraps_.size(), kFrames);
+    std::ifstream file(capture_file_, std::ios::binary);
+    ASSERT_TRUE(file.is_open());
+
+    std::vector<uint8_t> robust;
+    {
+        FrameSamples f;
+        bool eof = false;
+        ASSERT_TRUE(frame_samples(file, bootstraps_[0], 0.03, &f, &eof));
+        framing::L1Decoder l1;
+        framing::L1DecodeResult res;
+        ASSERT_TRUE(l1.decode(f.samples.data(), f.samples.size(), f.preamble_structure, &res));
+        for (const auto& sf : res.detail.subframes) {
+            for (const auto& plp : sf.plps) {
+                if (plp.mod == 0 && plp.cod <= 2) {
+                    robust.push_back(plp.id);
+                }
+            }
+        }
+    }
+    ASSERT_FALSE(robust.empty());
+
+    std::map<uint8_t, size_t> blocks, good;
+    framing::StreamReceiverConfig cfg;
+    cfg.input_rate_hz = static_cast<uint64_t>(std::llround(sample_rate_));
+    std::vector<uint64_t> starts;
+    size_t frames_ok = 0;
+    framing::StreamReceiver rx(
+        cfg,
+        [&](uint8_t id, const uint8_t* bbp, size_t len, const framing::FecBlockResult& r) {
+            framing::BbpHeader h;
+            blocks[id]++;
+            good[id] += r.bch_ok && framing::parse_bbp_header(bbp, len, &h);
+        },
+        [&](const framing::FrameEvent& e) {
+            starts.push_back(e.bootstrap_sample);
+            frames_ok += e.result->ok && starts.size() <= kFrames;
+            if (starts.size() <= kFrames) {
+                EXPECT_TRUE(e.result->ok) << "Frame at " << e.bootstrap_sample << ": "
+                                          << (e.result->error ? e.result->error : "");
+                EXPECT_FALSE(e.truncated);
+            }
+        });
+    for (uint8_t id : robust) {
+        rx.select_plp(id);
+    }
+    const size_t end = bootstraps_[kFrames] + static_cast<size_t>(0.01 * sample_rate_);
+    std::vector<std::complex<float>> f32(1 << 16);
+    std::vector<sample_t> chunk(f32.size());
+    file.clear();
+    file.seekg(0);
+    for (size_t at = 0; at < end;) {
+        const size_t n = std::min(f32.size(), end - at);
+        file.read(reinterpret_cast<char*>(f32.data()),
+                  static_cast<std::streamsize>(n * sizeof(std::complex<float>)));
+        ASSERT_EQ(static_cast<size_t>(file.gcount()), n * sizeof(std::complex<float>));
+        for (size_t i = 0; i < n; i++) {
+            chunk[i] = from_complex_float(f32[i]);
+        }
+        rx.process(chunk.data(), n);
+        at += n;
+    }
+    rx.flush();
+
+    const framing::StreamStats& st = rx.stats();
+    std::cout << "StreamReceiver: bootstraps detected " << st.bootstraps_detected << ", decoded "
+              << st.bootstraps_decoded << ", rejected " << st.bootstraps_rejected << "; Frames "
+              << st.frames << ", ok " << st.frames_ok << ", truncated " << st.frames_truncated
+              << std::endl;
+    ASSERT_EQ(starts.size(), kFrames + 1);
+    for (size_t i = 0; i <= kFrames; i++) {
+        EXPECT_NEAR(static_cast<double>(starts[i]), static_cast<double>(bootstraps_[i]), 8.0)
+            << "Frame " << i;
+    }
+    EXPECT_EQ(frames_ok, kFrames);
+    for (uint8_t id : robust) {
+        std::cout << "PLP " << int(id) << ": " << blocks[id] << " FEC Blocks, " << good[id]
+                  << " BCH-ok with a BBP header" << std::endl;
+        EXPECT_GT(blocks[id], 0u) << "PLP " << int(id);
+        EXPECT_EQ(good[id], blocks[id]) << "PLP " << int(id);
+    }
+}
+
+// Test: a Frame longer than StreamReceiver's buffer (as after a missed
+// bootstrap) is handed over when the buffer fills, marked truncated, and
+// fails visibly instead of stalling the stream.
+TEST_P(IqReplayTest, StreamReceiverReportsAFrameLongerThanItsBuffer) {
+    if (!needs_resampling_) {
+        GTEST_SKIP() << "capture at the bootstrap rate (synthetic, no Preamble)";
+    }
+    ASSERT_GE(bootstraps_.size(), 2u);
+    const double frame_s = static_cast<double>(bootstraps_[1] - bootstraps_[0]) / sample_rate_;
+    framing::StreamReceiverConfig cfg;
+    cfg.input_rate_hz = static_cast<uint64_t>(std::llround(sample_rate_));
+    cfg.max_frame_seconds = frame_s / 4;
+    std::vector<bool> truncated, ok;
+    std::vector<std::string> errors;
+    framing::StreamReceiver rx(
+        cfg, [](uint8_t, const uint8_t*, size_t, const framing::FecBlockResult&) {},
+        [&](const framing::FrameEvent& e) {
+            truncated.push_back(e.truncated);
+            ok.push_back(e.result->ok);
+            errors.push_back(e.result->error ? e.result->error : "");
+        });
+    std::ifstream file(capture_file_, std::ios::binary);
+    ASSERT_TRUE(file.is_open());
+    const size_t end = bootstraps_[0] + static_cast<size_t>(frame_s / 2 * sample_rate_);
+    std::vector<std::complex<float>> f32(end);
+    file.read(reinterpret_cast<char*>(f32.data()),
+              static_cast<std::streamsize>(end * sizeof(std::complex<float>)));
+    ASSERT_EQ(static_cast<size_t>(file.gcount()), end * sizeof(std::complex<float>));
+    std::vector<sample_t> x(end);
+    for (size_t i = 0; i < end; i++) {
+        x[i] = from_complex_float(f32[i]);
+    }
+    rx.process(x.data(), x.size());
+    ASSERT_EQ(truncated.size(), 1u);  // before flush(): the buffer filled
+    EXPECT_TRUE(truncated[0]);
+    EXPECT_FALSE(ok[0]);
+    EXPECT_EQ(errors[0], "samples end before the Frame does");
+    EXPECT_EQ(rx.stats().frames_truncated, 1u);
 }
 
 // Test: Signal quality metrics from capture

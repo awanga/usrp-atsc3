@@ -12,6 +12,7 @@ set(FRAMING_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/subframe_demod.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/plp_decoder.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/frame_receiver.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/stream_receiver.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/baseband_packet.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/alp_demux.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/service_catalog.cc
@@ -28,6 +29,7 @@ set(FRAMING_HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/cell_snr.h
     ${CMAKE_CURRENT_SOURCE_DIR}/plp_decoder.h       # PLP cells -> Baseband Packets
     ${CMAKE_CURRENT_SOURCE_DIR}/frame_receiver.h    # Frame samples -> selected PLPs' Baseband Packets
+    ${CMAKE_CURRENT_SOURCE_DIR}/stream_receiver.h   # capture-rate stream -> selected PLPs' Baseband Packets
     ${CMAKE_CURRENT_SOURCE_DIR}/baseband_packet.h  # AXI4-S: TDATA=uint8 TVALID TREADY TLAST(BBP)
     ${CMAKE_CURRENT_SOURCE_DIR}/alp_demux.h        # AXI4-S: TDATA=uint8 TVALID TREADY TLAST
     ${CMAKE_CURRENT_SOURCE_DIR}/service_catalog.h  # Service discovery data structures
