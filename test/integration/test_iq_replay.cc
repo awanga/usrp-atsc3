@@ -18,6 +18,8 @@
 #include "freq_correction.h"
 #include "iq_source.h"
 #include "iq_source_factory.h"
+#include "framing/baseband_packet.h"
+#include "framing/frame_receiver.h"
 #include "framing/l1_decoder.h"
 #include "line_excisor.h"
 #include "resampler.h"
@@ -30,6 +32,7 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include <iostream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -278,6 +281,87 @@ protected:
             return capture_idx;
         return static_cast<size_t>(static_cast<double>(capture_idx) * sync::kBootstrapSampleRateHz /
                                    sample_rate_);
+    }
+
+    struct FrameSamples {
+        std::vector<sample_t> samples;  // post-bootstrap rate, from the Preamble
+        unsigned preamble_structure = 0;
+    };
+
+    // One Frame through the library front end: LineExcisor +
+    // BootstrapDetector/BootstrapDecoder on the first 30 ms after the
+    // annotated bootstrap for timing, CFO and the bootstrap signaling; the
+    // Preamble starts right after the 4 bootstrap symbols (A/322 Figure
+    // 4.2); CFO removed at the capture rate and resampled to the
+    // bsr_coefficient rate from that exact (fractional) position. seconds:
+    // how much of the capture after the bootstrap to take. The annotation
+    // only locates the window. False with a test failure if the bootstrap
+    // is not found; *eof if the window runs past the capture.
+    bool frame_samples(std::ifstream& file, size_t ann, double seconds, FrameSamples* out,
+                       bool* eof) {
+        constexpr size_t kPre = 8192;
+        *eof = false;
+        if (ann < kPre) {
+            *eof = true;
+            return false;
+        }
+        const size_t window = kPre + static_cast<size_t>(seconds * sample_rate_);
+        const size_t detect = std::min(window, kPre + static_cast<size_t>(0.03 * sample_rate_));
+        std::vector<std::complex<float>> f32(window);
+        file.clear();
+        file.seekg(static_cast<std::streamoff>((ann - kPre) * sizeof(std::complex<float>)));
+        file.read(reinterpret_cast<char*>(f32.data()),
+                  static_cast<std::streamsize>(window * sizeof(std::complex<float>)));
+        if (static_cast<size_t>(file.gcount()) < window * sizeof(std::complex<float>)) {
+            *eof = true;
+            return false;
+        }
+        std::vector<sample_t> raw(window);
+        for (size_t i = 0; i < window; i++) {
+            raw[i] = from_complex_float(f32[i]);
+        }
+        std::vector<sample_t> buf = bootstrap_stream(raw.data(), detect);
+        sync::BootstrapDetector detector;
+        sync::BootstrapDetection det = detector.process(buf.data(), buf.size());
+        if (!det.detected || det.sample_index + sync::BootstrapDecoder::kInputLength > buf.size()) {
+            ADD_FAILURE() << "bootstrap not detected";
+            return false;
+        }
+        sync::FreqCorrectionConfig fc;
+        fc.sample_rate_hz = sync::kBootstrapSampleRateHz;
+        fc.initial_cfo_hz = det.cfo_hz;
+        sync::FreqCorrection corrector(fc);
+        std::vector<sample_t> corrected(buf.size());
+        corrector.process(buf.data(), corrected.data(), buf.size());
+        sync::BootstrapDecoder decoder;
+        sync::BootstrapDecodeResult r;
+        if (!decoder.decode(corrected.data() + det.sample_index, &r) || r.integer_cfo_bins != 0) {
+            ADD_FAILURE() << "bootstrap not decoded";
+            return false;
+        }
+        fc.sample_rate_hz = sample_rate_;
+        sync::FreqCorrection raw_corrector(fc);
+        std::vector<sample_t> raw_corrected(window);
+        raw_corrector.process(raw.data(), raw_corrected.data(), window);
+        const auto fs_int = static_cast<uint64_t>(std::llround(sample_rate_));
+        const auto bs =
+            static_cast<uint64_t>(static_cast<int64_t>(det.sample_index) + r.timing_offset);
+        const uint64_t num = (bs + 4 * sync::kBootstrapSymbolLength) * fs_int;
+        const uint64_t den = static_cast<uint64_t>(sync::kBootstrapSampleRateHz);
+        dsp::ResamplerConfig rc;
+        rc.input_rate_hz = fs_int;
+        rc.output_rate_hz = static_cast<uint64_t>(
+            std::llround(sync::bootstrap_post_sample_rate_hz(r.signaling.bsr_coefficient)));
+        dsp::Resampler resampler(rc);
+        if (!resampler.set_position({num / den, num % den, den})) {
+            ADD_FAILURE() << "resampler position";
+            return false;
+        }
+        out->samples.resize(window);
+        out->samples.resize(resampler.process(raw_corrected.data(), window, out->samples.data(),
+                                              out->samples.size()));
+        out->preamble_structure = r.signaling.preamble_structure;
+        return true;
     }
 
     std::string capture_file_;
@@ -593,80 +677,27 @@ TEST_P(IqReplayTest, FrameSyncTracksBootstraps) {
               expected.size() > 1 ? sync::FrameSyncState::LOCKED : sync::FrameSyncState::ACQUIRING);
 }
 
-// Test: Signal quality metrics from capture
-// Test: L1 signaling of every annotated Frame through the library chain:
-// LineExcisor + BootstrapDetector/BootstrapDecoder for timing, CFO and
-// preamble_structure; the Preamble starts right after the 4 bootstrap
-// symbols (A/322 Figure 4.2); CFO removed at the capture rate and resampled
-// to the bsr_coefficient rate from that exact (fractional) position;
-// L1Decoder. Each Frame must pass both CRC-32s (A/322 6.1.2.2), an oracle
-// independent of the receiver. The annotations only locate the windows.
+// Test: L1 signaling of every annotated Frame through the library chain
+// (frame_samples()). Each Frame must pass both CRC-32s (A/322 6.1.2.2), an
+// oracle independent of the receiver.
 TEST_P(IqReplayTest, L1SignalingDecodesEveryFrame) {
     if (!needs_resampling_) {
         GTEST_SKIP() << "capture at the bootstrap rate (synthetic, no Preamble)";
     }
-    const auto fs_int = static_cast<uint64_t>(std::llround(sample_rate_));
     std::ifstream file(capture_file_, std::ios::binary);
     ASSERT_TRUE(file.is_open());
-    const size_t pre = 8192;
-    const size_t window = pre + static_cast<size_t>(0.03 * sample_rate_);
     framing::L1Decoder l1;
     size_t basic_ok = 0, detail_ok = 0, frames = 0;
     for (size_t ann : bootstraps_) {
-        if (ann < pre) {
+        FrameSamples f;
+        bool eof = false;
+        ASSERT_TRUE(frame_samples(file, ann, 0.03, &f, &eof) || eof) << "frame at " << ann;
+        if (eof) {
             continue;
         }
-        const size_t w0 = ann - pre;
-        std::vector<std::complex<float>> f32(window);
-        file.clear();
-        file.seekg(static_cast<std::streamoff>(w0 * sizeof(std::complex<float>)));
-        file.read(reinterpret_cast<char*>(f32.data()),
-                  static_cast<std::streamsize>(window * sizeof(std::complex<float>)));
-        if (static_cast<size_t>(file.gcount()) < window * sizeof(std::complex<float>)) {
-            continue;  // Frame runs past the end of the capture
-        }
         frames++;
-        std::vector<sample_t> raw(window);
-        for (size_t i = 0; i < window; i++) {
-            raw[i] = from_complex_float(f32[i]);
-        }
-
-        std::vector<sample_t> buf = bootstrap_stream(raw.data(), raw.size());
-        sync::BootstrapDetector detector;
-        sync::BootstrapDetection det = detector.process(buf.data(), buf.size());
-        ASSERT_TRUE(det.detected) << "frame at " << ann;
-        ASSERT_LE(det.sample_index + sync::BootstrapDecoder::kInputLength, buf.size());
-        sync::FreqCorrectionConfig fc;
-        fc.sample_rate_hz = sync::kBootstrapSampleRateHz;
-        fc.initial_cfo_hz = det.cfo_hz;
-        sync::FreqCorrection corrector(fc);
-        std::vector<sample_t> corrected(buf.size());
-        corrector.process(buf.data(), corrected.data(), buf.size());
-        sync::BootstrapDecoder decoder;
-        sync::BootstrapDecodeResult r;
-        ASSERT_TRUE(decoder.decode(corrected.data() + det.sample_index, &r)) << "frame at " << ann;
-        ASSERT_EQ(r.integer_cfo_bins, 0);
-
-        // CFO off the capture-rate samples, then resample from the Preamble.
-        fc.sample_rate_hz = sample_rate_;
-        sync::FreqCorrection raw_corrector(fc);
-        std::vector<sample_t> raw_corrected(window);
-        raw_corrector.process(raw.data(), raw_corrected.data(), window);
-        const auto bs = static_cast<uint64_t>(static_cast<int64_t>(det.sample_index) + r.timing_offset);
-        const uint64_t num = (bs + 4 * sync::kBootstrapSymbolLength) * fs_int;
-        const uint64_t den = static_cast<uint64_t>(sync::kBootstrapSampleRateHz);
-        dsp::ResamplerConfig rc;
-        rc.input_rate_hz = fs_int;
-        rc.output_rate_hz = static_cast<uint64_t>(
-            std::llround(sync::bootstrap_post_sample_rate_hz(r.signaling.bsr_coefficient)));
-        dsp::Resampler resampler(rc);
-        ASSERT_TRUE(resampler.set_position({num / den, num % den, den}));
-        std::vector<sample_t> pre_samples(window);
-        const size_t m =
-            resampler.process(raw_corrected.data(), window, pre_samples.data(), pre_samples.size());
-
         framing::L1DecodeResult res;
-        l1.decode(pre_samples.data(), m, r.signaling.preamble_structure, &res);
+        l1.decode(f.samples.data(), f.samples.size(), f.preamble_structure, &res);
         basic_ok += res.basic_ok;
         detail_ok += res.detail_ok;
         EXPECT_TRUE(res.basic_ok) << "frame at " << ann << " (L1-Basic)";
@@ -682,10 +713,10 @@ TEST_P(IqReplayTest, L1SignalingDecodesEveryFrame) {
                       << int(res.detail.version) << ", BSID " << res.detail.bsid << std::endl;
             for (size_t sf = 0; sf < res.detail.subframes.size(); sf++) {
                 for (const auto& plp : res.detail.subframes[sf].plps) {
-                    std::cout << "  subframe " << sf << " PLP " << int(plp.id) << ": fec_type "
-                              << int(plp.fec_type) << " mod " << int(plp.mod) << " cod "
-                              << int(plp.cod) << " TI mode " << int(plp.ti_mode) << ", "
-                              << plp.size << " cells" << std::endl;
+                    std::cout << "  subframe " << sf << " PLP " << int(plp.id) << ": layer "
+                              << int(plp.layer) << " fec_type " << int(plp.fec_type) << " mod "
+                              << int(plp.mod) << " cod " << int(plp.cod) << " TI mode "
+                              << int(plp.ti_mode) << ", " << plp.size << " cells" << std::endl;
                 }
             }
         }
@@ -695,6 +726,109 @@ TEST_P(IqReplayTest, L1SignalingDecodesEveryFrame) {
     EXPECT_GT(frames, 0u);
 }
 
+// Test: every PLP of consecutive Frames through framing::FrameReceiver
+// (Subframe demodulation, time de-interleaving across Frames, LDPC, BCH).
+// The oracle is the BCH code (A/322 6.1.2.1) plus a Baseband Packet header
+// that parses (5.2.2). PLPs that are QPSK with a code rate of 4/15 or
+// lower must decode every FEC Block: they carry at most 0.53 bit
+// per cell, whose Shannon limit is -3.5 dB, ~10 dB under the ~7 dB
+// per-carrier SNR of the 2026-12-13 captures. Only those are decoded (the
+// others fail LDPC at full iterations on these captures, minutes of CPU).
+// The first kFrames Frames are used: a 512-row CTI carrying 32400 cells
+// per Frame needs 8 to fill.
+TEST_P(IqReplayTest, PlpsDecodeFromConsecutiveFrames) {
+    if (!needs_resampling_) {
+        GTEST_SKIP() << "capture at the bootstrap rate (synthetic, no Preamble)";
+    }
+    constexpr size_t kFrames = 14;
+    std::ifstream file(capture_file_, std::ios::binary);
+    ASSERT_TRUE(file.is_open());
+    struct Count {
+        size_t blocks = 0, ldpc = 0, bch = 0, header = 0;
+    };
+    std::map<uint8_t, Count> counts;
+    framing::FrameReceiver rx([&](uint8_t id, const uint8_t* bbp, size_t len,
+                                  const framing::FecBlockResult& r) {
+        Count& c = counts[id];
+        c.blocks++;
+        c.ldpc += r.ldpc_ok;
+        c.bch += r.bch_ok;
+        framing::BbpHeader h;
+        c.header += r.bch_ok && framing::parse_bbp_header(bbp, len, &h);
+    });
+    std::map<uint8_t, framing::L1DetailPlp> plps;
+    std::map<uint8_t, bool> robust;
+    std::map<uint8_t, const char*> unsupported;
+    size_t frames = 0;
+    for (size_t i = 0; i + 1 < bootstraps_.size() && frames < kFrames; i++) {
+        // Up to the next bootstrap, plus 3 ms for the resampler's tail.
+        const double seconds =
+            static_cast<double>(bootstraps_[i + 1] - bootstraps_[i]) / sample_rate_ + 0.003;
+        FrameSamples f;
+        bool eof = false;
+        ASSERT_TRUE(frame_samples(file, bootstraps_[i], seconds, &f, &eof) || eof)
+            << "frame at " << bootstraps_[i];
+        if (eof) {
+            break;
+        }
+        if (frames == 0) {
+            framing::L1Decoder l1;
+            framing::L1DecodeResult res;
+            ASSERT_TRUE(l1.decode(f.samples.data(), f.samples.size(), f.preamble_structure, &res));
+            for (size_t s = 0; s < res.detail.subframes.size(); s++) {
+                for (size_t p = 0; p < res.detail.subframes[s].plps.size(); p++) {
+                    const framing::L1DetailPlp& plp = res.detail.subframes[s].plps[p];
+                    plps[plp.id] = plp;
+                    framing::PlpDecoderConfig pc;
+                    const char* why = nullptr;
+                    if (!framing::plp_decoder_config(res.detail, s, p, &pc, &why)) {
+                        unsupported[plp.id] = why;
+                    }
+                    robust[plp.id] = plp.mod == 0 && plp.cod <= 2;
+                    if (robust[plp.id]) {
+                        rx.select_plp(plp.id);
+                    }
+                }
+            }
+        }
+        framing::FrameResult fr;
+        ASSERT_TRUE(rx.process(f.samples.data(), f.samples.size(), f.preamble_structure, &fr))
+            << "frame at " << bootstraps_[i] << ": " << (fr.error ? fr.error : "");
+        frames++;
+    }
+    size_t robust_blocks = 0;
+    for (const auto& [id, plp] : plps) {
+        const Count& c = counts[id];
+        const framing::PlpDecoder* d = rx.plp_decoder(id);
+        std::cout << "PLP " << int(id) << " (layer " << int(plp.layer) << ", mod " << int(plp.mod)
+                  << ", cod " << int(plp.cod) << ", fec_type " << int(plp.fec_type) << ", TI mode "
+                  << int(plp.ti_mode) << "): ";
+        if (!robust[id]) {
+            std::cout << "not selected (needs more SNR than the test assumes)" << std::endl;
+            continue;
+        }
+        if (d == nullptr) {
+            std::cout << "not decoded: "
+                      << (unsupported.count(id) ? unsupported[id] : "no FEC Block") << std::endl;
+            EXPECT_FALSE(robust[id]) << "PLP " << int(id) << " is robust but not decoded";
+            continue;
+        }
+        std::cout << c.blocks << " FEC Blocks over " << frames << " Frames, LDPC " << c.ldpc
+                  << ", BCH " << c.bch << ", BBP header " << c.header << ", resyncs "
+                  << d->resyncs() << std::endl;
+        if (robust[id]) {
+            robust_blocks += c.blocks;
+            EXPECT_GT(c.blocks, 0u) << "PLP " << int(id);
+            EXPECT_EQ(c.bch, c.blocks) << "PLP " << int(id);
+            EXPECT_EQ(c.header, c.blocks) << "PLP " << int(id);
+            EXPECT_EQ(d->resyncs(), 0u) << "PLP " << int(id);
+        }
+    }
+    std::cout << "robust PLP FEC Blocks checked: " << robust_blocks << std::endl;
+    EXPECT_GT(frames, 0u);
+}
+
+// Test: Signal quality metrics from capture
 TEST_P(IqReplayTest, SignalQualityMetrics) {
     auto source = hal::create_file_source(capture_file_, sample_rate_, false);
     ASSERT_NE(source, nullptr);
