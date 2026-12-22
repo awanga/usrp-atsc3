@@ -730,3 +730,26 @@ Get all services as JSON
 Returns:
     JSON array of all services
 )doc";
+
+// frame_receiver docstrings
+[[maybe_unused]] static const char* DOC_FRAME_RECEIVER = R"doc(
+ATSC 3.0 Frame Receiver Block
+
+Capture-rate IQ in; the ALP byte stream of one PLP out (Baseband Packet
+payloads that passed BCH, in order), for alp_demux. An "alp_resync" tag
+marks the first byte after a lost Baseband Packet. Message port "frame":
+a dict per Frame (bootstrap_sample, cfo_hz, ok, error, truncated,
+fec_blocks, fec_blocks_ok). A Frame is output when the next bootstrap
+arrives.
+
+AXI4-S: TDATA=cf32 TVALID TREADY -> TDATA=uint8 TVALID TREADY TUSER(resync)
+)doc";
+
+[[maybe_unused]] static const char* DOC_FRAME_RECEIVER_MAKE = R"doc(
+Create an ATSC 3.0 frame receiver
+
+Args:
+    sample_rate: input rate in S/s (whole number, >= 6.144e6)
+    plp_id: L1D_plp_id of the PLP to output (0-63)
+    max_frame_seconds: longest Frame held (default 1.0; A/322 allows 5)
+)doc";

@@ -17,6 +17,7 @@ This module provides the following blocks:
 - freq_deinterleaver: Frequency de-interleaving
 - time_deinterleaver: Time de-interleaving
 - fec_decode: LDPC/BCH FEC decoder
+- frame_receiver: capture-rate IQ to one PLP's ALP byte stream
 - alp_demux: ALP demultiplexer
 - route_parser: ROUTE/DASH signaling parser
 - service_selector: Service selection and ES extraction
@@ -34,6 +35,7 @@ from gnuradio.atsc3.atsc3_python import (
     freq_deinterleaver,
     time_deinterleaver,
     fec_decode,
+    frame_receiver,
     alp_demux,
     route_parser,
     service_selector,
@@ -50,6 +52,7 @@ __all__ = [
     "freq_deinterleaver",
     "time_deinterleaver",
     "fec_decode",
+    "frame_receiver",
     "alp_demux",
     "route_parser",
     "service_selector",

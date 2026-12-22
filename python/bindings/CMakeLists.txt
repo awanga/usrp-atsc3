@@ -6,6 +6,7 @@
 set(BINDING_SOURCES
     python_bindings.cc
     bootstrap_detect_python.cc
+    frame_receiver_python.cc
     ofdm_demod_python.cc
     channel_eq_python.cc
     constellation_demapper_python.cc

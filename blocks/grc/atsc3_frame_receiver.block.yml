@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 Alfred Wanga
+
+id: atsc3_frame_receiver
+label: ATSC 3.0 Frame Receiver
+category: '[ATSC 3.0]'
+flags: [python, cpp]
+
+parameters:
+  - id: sample_rate
+    label: Sample Rate
+    dtype: real
+    default: samp_rate
+  - id: plp_id
+    label: PLP ID
+    dtype: int
+    default: '0'
+  - id: max_frame_seconds
+    label: Max Frame (s)
+    dtype: real
+    default: '1.0'
+
+inputs:
+  - label: in
+    domain: stream
+    dtype: complex
+
+outputs:
+  - label: alp
+    domain: stream
+    dtype: byte
+  - label: frame
+    domain: message
+    optional: true
+
+templates:
+  imports: from gnuradio import atsc3
+  make: atsc3.frame_receiver(${sample_rate}, ${plp_id}, ${max_frame_seconds})
+
+cpp_templates:
+  includes: ['#include <gnuradio/atsc3/atsc3_frame_receiver.h>']
+  declarations: 'gr::atsc3::frame_receiver::sptr ${id};'
+  make: 'this->${id} = gr::atsc3::frame_receiver::make(${sample_rate}, ${plp_id}, ${max_frame_seconds});'
+
+documentation: |-
+  ATSC 3.0 Frame Receiver
+
+  Takes IQ at the capture rate (whole S/s, at least 6.144 MS/s) and
+  outputs the ALP byte stream of one PLP: bootstrap detection and
+  decoding, Preamble timing and resampling to the post-bootstrap rate,
+  L1-Basic/L1-Detail, Subframe demodulation, time de-interleaving, LDPC,
+  BCH and Baseband Packet descrambling, all in the library
+  (framing::StreamReceiver). Connect the output to ALP Demux.
+
+  An "alp_resync" tag marks the first byte after a lost or failed
+  Baseband Packet. A Frame is output when the next bootstrap arrives, so
+  the last Frame of a finite input is not output.
+
+  Parameters:
+    sample_rate: input rate in S/s
+    plp_id: L1D_plp_id of the PLP to output (0-63)
+    max_frame_seconds: longest Frame held; its buffer (8 bytes per input
+      sample) is allocated up front. A/322 allows Frames up to 5 s.
+
+  Message Ports:
+    frame (output): a dict per Frame: bootstrap_sample, cfo_hz, ok, error,
+      truncated, fec_blocks, fec_blocks_ok
+
+  Not decoded: MIMO, LDM Enhanced Layers, channel bonding, dispersed PLPs,
+  inter-Subframe HTI.
+
+file_format: 1

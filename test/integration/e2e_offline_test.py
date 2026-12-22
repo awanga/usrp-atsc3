@@ -16,9 +16,18 @@ Stages run today:
     the .sigmf-meta (capture_iq.py's A/321 matched filter, independent of
     the block) must get one "bootstrap_start" tag at its position, with a
     "cfo_hz" tag close to the annotated CFO, and no tag may be unmatched.
+  - gr_frame_receiver: file source -> atsc3.frame_receiver -> alp_demux
+    over the first FRAMES Frames. A short first run reads the PLPs from
+    the "frame" messages; the PLP checked is the first QPSK one with a
+    code rate of 4/15 or lower (the replay tests' robust PLPs). Every
+    Frame must decode with its bootstrap within BOOTSTRAP_TOLERANCE input
+    samples of an annotation, and every FEC Block of the PLP must pass
+    BCH. The ALP byte count and alp_demux's packet count are reported, not
+    checked: AlpDemux reads the A/330 base-header length wrongly (TASKS.md
+    Open), and in these captures PLP 16 is mostly padding.
   - gr_blocks: the module exports every receiver block.
-The stages after the bootstrap are listed as not run until the receive
-chain (L1-Basic onwards) is wired; this is not yet the MVP gate.
+ROUTE and service discovery are listed as not run; this is not yet the
+MVP gate.
 
 Exit status: 0 all stages run passed, 1 a stage failed, 77 no capture.
 Needs the build tree's Python module: run with build/python on
@@ -68,6 +77,8 @@ RESAMPLER_TRANSITION_HZ = 0.4e6
 # bootstrap symbol would be 3072 samples off.
 TIMING_TOLERANCE = 16.0
 CFO_TOLERANCE_HZ = 50.0
+FRAMES = 14  # a 512-row CTI needs 8 Frames to fill
+BOOTSTRAP_TOLERANCE = 8.0  # input samples (multipath, see TIMING_TOLERANCE)
 
 RECEIVER_BLOCKS = [
     "bootstrap_detect",
@@ -78,6 +89,7 @@ RECEIVER_BLOCKS = [
     "freq_deinterleaver",
     "time_deinterleaver",
     "fec_decode",
+    "frame_receiver",
     "alp_demux",
     "route_parser",
     "service_guide",
@@ -86,11 +98,7 @@ RECEIVER_BLOCKS = [
 ]
 OPTIONAL_BLOCKS = {"av_player": "needs FFmpeg and GStreamer at build time"}
 NOT_RUN = [
-    "bootstrap decode (A/321 signaling)",
-    "L1-Basic / L1-Detail",
-    "OFDM data symbols and equalization",
-    "demap, de-interleave, LDPC/BCH",
-    "ALP demux, ROUTE, service discovery",
+    "ROUTE, service discovery",
 ]
 
 
@@ -216,6 +224,118 @@ def check_gr_bootstrap(data_path: str, samples, meta: dict) -> dict:
     }
 
 
+def run_frame_receiver(data_path: str, fs: float, plp_id: int, n: int) -> dict:
+    """file source (n samples) -> frame_receiver -> alp_demux."""
+
+    class PacketCounter(gr.sync_block):
+        def __init__(self):
+            gr.sync_block.__init__(self, "packet_counter", [np.uint8], None)
+            self.packets = 0
+            self.bytes = 0
+
+        def work(self, input_items, output_items):
+            n_in = len(input_items[0])
+            for t in self.get_tags_in_window(0, 0, n_in):
+                self.packets += pmt.symbol_to_string(t.key) == "packet_len"
+            self.bytes += n_in
+            return n_in
+
+    tb = gr.top_block()
+    src = blocks.file_source(gr.sizeof_gr_complex, data_path, False)
+    head = blocks.head(gr.sizeof_gr_complex, n)
+    rx = atsc3.frame_receiver(fs, plp_id, 1.0)
+    alp_bytes = blocks.vector_sink_b()
+    demux = atsc3.alp_demux(plp_id)
+    packets = PacketCounter()
+    frames = blocks.message_debug()
+    tb.connect(src, head, rx, alp_bytes)
+    tb.connect(rx, demux, packets)
+    tb.msg_connect(rx, "frame", frames, "store")
+    tb.run()
+    return {
+        "frames": [
+            pmt.to_python(frames.get_message(i)) for i in range(frames.num_messages())
+        ],
+        "alp_bytes": len(alp_bytes.data()),
+        "alp_packets": packets.packets,
+        "fec_blocks": rx.fec_blocks(),
+        "fec_blocks_ok": rx.fec_blocks_ok(),
+    }
+
+
+def check_gr_frame_receiver(data_path: str, meta: dict) -> dict:
+    """frame_receiver + alp_demux over the first FRAMES Frames."""
+    print("\n=== GNU Radio frame_receiver -> alp_demux ===")
+    if GR_IMPORT_ERROR:
+        print(f"  ERROR: GNU Radio module not importable: {GR_IMPORT_ERROR}")
+        return {"success": False, "error": GR_IMPORT_ERROR}
+    fs = float(meta["global"]["core:sample_rate"])
+    if fs <= BOOTSTRAP_RATE_HZ:
+        print("  SKIP: capture at the bootstrap rate (synthetic, no Preamble)")
+        return {"success": True, "skipped": True}
+    ann = [a["core:sample_start"] for a in meta.get("annotations", [])]
+    if len(ann) <= FRAMES:
+        print(f"  ERROR: {len(ann)} annotated bootstraps, need {FRAMES + 1}")
+        return {"success": False, "error": "too few annotations"}
+    # Input stops 10 ms after bootstrap FRAMES: Frames 0..FRAMES-1 come out.
+    tail = int(0.01 * fs)
+
+    probe = run_frame_receiver(data_path, fs, 0, ann[1] + tail)
+    plps = probe["frames"][0]["plps"] if probe["frames"] else None
+    if not plps:
+        print("  ERROR: the first Frame's L1-Detail did not decode")
+        return {"success": False, "error": "no L1-Detail"}
+    for p in plps:
+        print(
+            f"  L1: subframe {p['subframe']} PLP {p['id']}: layer {p['layer']} mod {p['mod']}"
+            f" cod {p['cod']} fec_type {p['fec_type']} TI mode {p['ti_mode']}"
+        )
+    robust = [p["id"] for p in plps if p["mod"] == 0 and p["cod"] <= 2]
+    if not robust:
+        print("  ERROR: no QPSK PLP at code rate 4/15 or lower to check")
+        return {"success": False, "error": "no robust PLP"}
+
+    start = time.monotonic()
+    r = run_frame_receiver(data_path, fs, robust[0], ann[FRAMES] + tail)
+    print(f"  PLP {robust[0]}: flowgraph ran in {time.monotonic() - start:.1f} s")
+    errors = []
+    frames = r["frames"]
+    if len(frames) != FRAMES:
+        errors.append(f"{len(frames)} Frames out, expected {FRAMES}")
+    for i, f in enumerate(frames[:FRAMES]):
+        if not f["ok"]:
+            errors.append(f"Frame {i} failed: {f['error']}")
+        if abs(f["bootstrap_sample"] - ann[i]) > BOOTSTRAP_TOLERANCE:
+            errors.append(
+                f"Frame {i} bootstrap at {f['bootstrap_sample']}, annotated {ann[i]}"
+            )
+    blocks_per_frame = [f["fec_blocks"] for f in frames]
+    print(f"  Frames: {len(frames)}, ok {sum(f['ok'] for f in frames)}")
+    print(
+        f"  FEC Blocks: {r['fec_blocks']} ({blocks_per_frame} per Frame),"
+        f" BCH ok {r['fec_blocks_ok']}"
+    )
+    print(f"  ALP: {r['alp_bytes']} bytes, {r['alp_packets']} packets from alp_demux")
+    if r["fec_blocks"] == 0 or r["fec_blocks_ok"] != r["fec_blocks"]:
+        errors.append(f"BCH ok on {r['fec_blocks_ok']} of {r['fec_blocks']} FEC Blocks")
+    if r["alp_bytes"] and not r["alp_packets"]:
+        print(
+            "  WARNING: ALP bytes but no packet from alp_demux (known AlpDemux"
+            " base-header length defect, not checked here)"
+        )
+    for e in errors[:10]:
+        print(f"  ERROR: {e}")
+    return {
+        "success": not errors,
+        "plp": robust[0],
+        "frames": len(frames),
+        "fec_blocks": r["fec_blocks"],
+        "fec_blocks_ok": r["fec_blocks_ok"],
+        "alp_packets": r["alp_packets"],
+        "errors": errors,
+    }
+
+
 def check_gr_blocks() -> dict:
     """The module exports every receiver block."""
     print("\n=== GNU Radio block availability ===")
@@ -248,6 +368,7 @@ def run_offline_test(capture_file: str) -> dict:
         "capture_file": capture_file,
         "tests": {
             "gr_bootstrap": check_gr_bootstrap(capture_file, samples, meta),
+            "gr_frame_receiver": check_gr_frame_receiver(capture_file, meta),
             "gr_blocks": check_gr_blocks(),
         },
         "not_run": NOT_RUN,
@@ -291,7 +412,7 @@ def main() -> int:
     ok = all(r["success"] for r in results)
     print(
         f"\nOverall: {'PASS' if ok else 'FAIL'} ({len(results)} capture(s));"
-        " stages after the bootstrap not run"
+        " ROUTE and service discovery not run"
     )
     return 0 if ok else 1
 

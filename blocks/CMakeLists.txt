@@ -18,6 +18,7 @@ set(BLOCKS_SOURCES
     atsc3_freq_deinterleaver_impl.cc
     atsc3_time_deinterleaver_impl.cc
     atsc3_fec_decode_impl.cc
+    atsc3_frame_receiver_impl.cc
     atsc3_alp_demux_impl.cc
     atsc3_route_parser_impl.cc
     atsc3_service_selector_impl.cc
@@ -35,6 +36,7 @@ set(BLOCKS_GRC
     grc/atsc3_freq_deinterleaver.block.yml
     grc/atsc3_time_deinterleaver.block.yml
     grc/atsc3_fec_decode.block.yml
+    grc/atsc3_frame_receiver.block.yml
     grc/atsc3_alp_demux.block.yml
     grc/atsc3_route_parser.block.yml
     grc/atsc3_service_selector.block.yml
@@ -52,6 +54,7 @@ set(BLOCKS_HEADERS
     atsc3_freq_deinterleaver.h
     atsc3_time_deinterleaver.h
     atsc3_fec_decode.h
+    atsc3_frame_receiver.h
     atsc3_alp_demux.h
     atsc3_route_parser.h
     atsc3_service_selector.h

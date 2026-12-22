@@ -18,6 +18,7 @@ void bind_freq_deinterleaver(py::module_& m);
 void bind_time_deinterleaver(py::module_& m);
 void bind_fec_decode(py::module_& m);
 void bind_alp_demux(py::module_& m);
+void bind_frame_receiver(py::module_& m);
 void bind_route_parser(py::module_& m);
 void bind_service_selector(py::module_& m);
 #ifdef ATSC3_AV_PLAYER
@@ -39,6 +40,7 @@ This module provides blocks for receiving ATSC 3.0 broadcast signals:
 - freq_deinterleaver: Frequency de-interleaving
 - time_deinterleaver: Time de-interleaving
 - fec_decode: LDPC/BCH forward error correction decoding
+- frame_receiver: capture-rate IQ to one PLP's ALP byte stream
 - alp_demux: ALP packet demultiplexing
 - route_parser: ROUTE/DASH signaling parser for service discovery
 - service_selector: Service selection and ES extraction
@@ -60,6 +62,7 @@ This module provides blocks for receiving ATSC 3.0 broadcast signals:
     bind_time_deinterleaver(m);
     bind_fec_decode(m);
     bind_alp_demux(m);
+    bind_frame_receiver(m);
     bind_route_parser(m);
     bind_service_selector(m);
 #ifdef ATSC3_AV_PLAYER
