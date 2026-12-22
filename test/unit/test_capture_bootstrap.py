@@ -340,6 +340,131 @@ class TestCaptureMode(unittest.TestCase):
             self.assertFalse(out.with_suffix(".sigmf-data").exists())
 
 
+# A/53 Part 2 5.4.2: the 8-VSB pilot is nominally 309 kHz above the lower
+# band edge of a 6 MHz channel: -2.691 MHz from its centre, and +3.309 MHz
+# for the upper adjacent channel.
+VSB_PILOT_HZ = -2.691e6
+ADJACENT_VSB_PILOT_HZ = 3.309e6
+
+
+def at_level(x, dbfs):
+    """x scaled to a mean power of dbfs dB full scale."""
+    p = np.mean(np.abs(x.astype(np.complex128)) ** 2)
+    return (x * np.sqrt(10 ** (dbfs / 10) / p)).astype(np.complex64)
+
+
+def noise_with_line(hz, fraction, dur=0.3, seed=5):
+    """White noise plus a CW line holding `fraction` of the power."""
+    rng = np.random.default_rng(seed)
+    n = int(dur * FS)
+    x = (rng.standard_normal(n) + 1j * rng.standard_normal(n)) / np.sqrt(2)
+    line = np.sqrt(fraction / (1 - fraction)) * np.exp(
+        2j * np.pi * hz * np.arange(n) / FS
+    )
+    return x + line
+
+
+class TestDiagnosis(unittest.TestCase):
+    STARTS = [200_011, 2_100_007]
+
+    def diagnose(self, x, gain=30.0, gain_range=(0.0, 50.0), min_bootstraps=1, **kw):
+        res = capture_iq.analyze_capture(x, FS, min_bootstraps)
+        return capture_iq.diagnose(res, min_bootstraps, gain, gain_range, **kw)
+
+    def knobs(self, diag):
+        return {a["knob"]: a["value"] for a in diag["actions"]}
+
+    def test_clean_capture_needs_nothing(self):
+        diag = self.diagnose(
+            at_level(synth_capture(self.STARTS, snr_db=0.0, dur=0.3), -12)
+        )
+        self.assertEqual(diag["verdict"], "detected")
+        self.assertEqual(diag["actions"], [])
+
+    def test_clipping_asks_for_6_db_less_gain(self):
+        x = at_level(synth_capture(self.STARTS, snr_db=0.0, dur=0.3), 0)
+        x = (np.clip(x.real, -1, 1) + 1j * np.clip(x.imag, -1, 1)).astype(np.complex64)
+        self.assertEqual(self.knobs(self.diagnose(x))["gain"], 24.0)
+
+    def test_low_level_asks_for_gain_up_to_the_limit(self):
+        x = at_level(synth_capture(self.STARTS, snr_db=0.0, dur=0.3), -30)
+        # -30 dBFS to the -10 dBFS target is +20 dB.
+        self.assertEqual(self.knobs(self.diagnose(x, gain=10.0))["gain"], 30.0)
+        self.assertEqual(
+            self.knobs(self.diagnose(x, gain=20.0, gain_range=(0, 25)))["gain"], 25.0
+        )
+        at_max = self.diagnose(x, gain=25.0, gain_range=(0, 25))
+        self.assertNotIn("gain", self.knobs(at_max))
+        self.assertIn("none", self.knobs(at_max))
+
+    def test_weak_bootstrap_is_marginal(self):
+        x = at_level(synth_capture(self.STARTS, snr_db=-17.0, dur=0.3), -12)
+        res = capture_iq.analyze_capture(x, FS)
+        # The premise: no detection, but a correlation above noise alone.
+        self.assertEqual(res["bootstrap"]["detections"], [])
+        self.assertGreater(res["bootstrap"]["max_metric"], 0.1)
+        diag = capture_iq.diagnose(res, 1, 30.0, (0.0, 50.0))
+        self.assertEqual(diag["verdict"], "marginal")
+        self.assertIn("retry", self.knobs(diag))
+        self.assertIn("dwell", self.knobs(diag))
+
+    def test_low_snr_detection_is_marginal(self):
+        x = at_level(synth_capture(self.STARTS, snr_db=-11.0, dur=0.3), -12)
+        res = capture_iq.analyze_capture(x, FS)
+        self.assertEqual(len(res["bootstrap"]["detections"]), 2)
+        self.assertLess(res["bootstrap"]["snr_db"], -4.0)
+        diag = capture_iq.diagnose(res, 1, 30.0, (0.0, 50.0))
+        self.assertEqual(diag["verdict"], "marginal")
+        self.assertIn("retry", self.knobs(diag))
+
+    def test_atsc1_channel_is_named(self):
+        diag = self.diagnose(at_level(noise_with_line(VSB_PILOT_HZ, 0.07), -12))
+        self.assertEqual(diag["verdict"], "not detected")
+        self.assertTrue(any("ATSC 1.0" in r for r in diag["reasons"]), diag)
+        self.assertEqual(list(self.knobs(diag)), ["none"])
+        # Mirrored by an inverted spectrum.
+        diag = self.diagnose(at_level(noise_with_line(-VSB_PILOT_HZ, 0.07), -12))
+        self.assertTrue(any("ATSC 1.0" in r for r in diag["reasons"]), diag)
+        # A line elsewhere is not a pilot.
+        diag = self.diagnose(at_level(noise_with_line(VSB_PILOT_HZ + 100e3, 0.07), -12))
+        self.assertFalse(any("ATSC 1.0" in r for r in diag["reasons"]), diag)
+
+    def test_adjacent_atsc1_is_reported_alongside_a_detection(self):
+        x = synth_capture(self.STARTS, snr_db=0.0, tone_db=-99.0, dur=0.3).astype(
+            np.complex128
+        )
+        x += np.sqrt(0.08 * np.mean(np.abs(x) ** 2)) * np.exp(
+            2j * np.pi * ADJACENT_VSB_PILOT_HZ * np.arange(len(x)) / FS
+        )
+        diag = self.diagnose(at_level(x, -12))
+        self.assertEqual(diag["verdict"], "detected")
+        self.assertTrue(
+            any("adjacent channel carries ATSC 1.0" in r for r in diag["reasons"])
+        )
+
+    def test_short_search_without_signal_asks_for_a_frame_long_dwell(self):
+        x = at_level(noise_with_line(1.0e6, 0.001), -12)
+        diag = self.diagnose(x, fallback=False)
+        self.assertEqual(diag["verdict"], "not detected")
+        knobs = self.knobs(diag)
+        self.assertEqual(knobs["dwell"], 5.5)  # longer than the longest Frame, 5 s
+        self.assertIs(knobs["all_minors"], True)
+        self.assertNotIn("all_minors", self.knobs(self.diagnose(x)))  # minors searched
+
+    def test_too_few_bootstraps_asks_for_a_dwell_from_the_frame_period(self):
+        x = at_level(synth_capture(self.STARTS, snr_db=0.0, dur=0.3), -12)
+        diag = self.diagnose(x, min_bootstraps=4)
+        self.assertEqual(diag["verdict"], "marginal")
+        period_s = (self.STARTS[1] - self.STARTS[0]) / FS
+        self.assertAlmostEqual(self.knobs(diag)["dwell"], 5 * period_s, delta=0.05)
+
+    def test_cfo_drift_asks_for_a_longer_settle(self):
+        a = synth_capture([200_011], snr_db=0.0, cfo_hz=1300.0, dur=0.2, seed=1)
+        b = synth_capture([200_011], snr_db=0.0, cfo_hz=1900.0, dur=0.2, seed=2)
+        diag = self.diagnose(at_level(np.concatenate((a, b)), -12))
+        self.assertIn("settle", self.knobs(diag))
+
+
 class TestSigMF(unittest.TestCase):
     def test_lfs_pointer_is_refused(self):
         with tempfile.TemporaryDirectory() as d:

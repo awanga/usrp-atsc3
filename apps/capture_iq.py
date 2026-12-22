@@ -121,6 +121,25 @@ MIN_LEVEL_DBFS = -20.0  # test_iq_replay SignalQualityMetrics floor
 MAX_CFO_SPREAD_HZ = 300.0  # estimator spread at -8 dB SNR is ~120 Hz
 BOOTSTRAP_BAND_HZ = ZC_LENGTH * BOOTSTRAP_RATE_HZ / BOOTSTRAP_FFT_SIZE  # 4.5 MHz
 MAX_SNR_DB = 40.0
+
+# Detection diagnosis (diagnose()).
+# Noise alone peaks near 0.07 over a second of search (synthetic white
+# noise at 12.5 MS/s); between this and DETECT_THRESHOLD a correlation is
+# bootstrap-like but too weak to count.
+MARGINAL_METRIC = 0.1
+# The metric reaches DETECT_THRESHOLD near -10 dB bootstrap-band SNR
+# (synthetic); below this a detection has under 6 dB of margin.
+LOW_MARGIN_SNR_DB = -4.0
+TARGET_LEVEL_DBFS = -10.0  # level to aim a gain change at
+GAIN_STEP_DB = 6.0  # gain cut after clipping
+MAX_FRAME_S = 5.0  # longest Frame (FALLBACK_SEARCH_S covers it)
+# A/53 Part 2 5.4.2: the 8-VSB pilot sits nominally 309 kHz above the
+# lower band edge, -2.691 MHz from a 6 MHz channel's centre; the upper
+# adjacent channel's is at +3.309 MHz. Its power is 1.25^2 / 21 (-11.3 dB)
+# of the data's, so 1 % of the captured power marks one.
+VSB_PILOT_HZ = -3.0e6 + 309.44e3
+VSB_PILOT_TOL_HZ = 30e3
+MIN_VSB_PILOT_FRACTION = 0.01
 SNR_METHOD = (
     "A/321 symbol-0 repetition (C at lag 2048, B at lag 504 +1 carrier), "
     "bootstrap power over noise in its 4.5 MHz band, lines excised"
@@ -458,7 +477,13 @@ def spectrum_stats(x, fs: float, nfft: int = 4096, segments: int = 256) -> dict:
     psd = np.fft.fftshift(psd)
     total = psd.sum()
     if total <= 0:
-        return {"occupied_hz": 0.0, "line_fraction": 0.0, "line_hz": 0.0}
+        return {
+            "occupied_hz": 0.0,
+            "line_fraction": 0.0,
+            "line_hz": 0.0,
+            "vsb_pilot_fraction": 0.0,
+            "adjacent_vsb_pilot_fraction": 0.0,
+        }
     freqs = (np.arange(nfft) - nfft // 2) * fs / nfft
     # Running median (65 bins) is the broadband floor; lines sit above it.
     pad = np.pad(psd, 32, mode="edge")
@@ -466,10 +491,20 @@ def spectrum_stats(x, fs: float, nfft: int = 4096, segments: int = 256) -> dict:
     occupied = smooth > smooth.max() / 10.0  # -10 dB from the flat top
     line = np.maximum(psd - smooth, 0.0)
     k = int(np.argmax(line))
+
+    def pilot(hz):
+        """Line power within VSB_PILOT_TOL_HZ of +-hz (either orientation)."""
+        return max(
+            float(line[np.abs(freqs - f) <= VSB_PILOT_TOL_HZ].sum() / total)
+            for f in (hz, -hz)
+        )
+
     return {
         "occupied_hz": float(occupied.sum() * fs / nfft),
         "line_fraction": float(line[max(k - 3, 0) : k + 4].sum() / total),
         "line_hz": float(freqs[k]),
+        "vsb_pilot_fraction": pilot(VSB_PILOT_HZ),
+        "adjacent_vsb_pilot_fraction": pilot(VSB_PILOT_HZ + 6e6),
     }
 
 
@@ -509,7 +544,12 @@ def analyze_capture(
     fallback=False skips the minors 1-7 search when version 0.0 is not
     found (channel scans, where most channels are empty).
     """
-    result = {"errors": [], "warnings": []}
+    result = {
+        "errors": [],
+        "warnings": [],
+        "duration_s": len(x) / fs,
+        "sample_rate": fs,
+    }
     result.update(level_stats(x))
     result.update(spectrum_stats(x, fs))
     bs = find_bootstraps(x, fs, all_minors, fallback)
@@ -554,6 +594,150 @@ def analyze_capture(
             )
     result["valid"] = not result["errors"]
     return result
+
+
+def diagnose(
+    result: dict,
+    min_bootstraps: int = 1,
+    gain_db: float = None,
+    gain_range: tuple = None,
+    all_minors: bool = False,
+    fallback: bool = True,
+) -> dict:
+    """Whether bootstrap detection worked, why not, and what to change.
+
+    result: analyze_capture()'s. gain_db / gain_range: the gain used and
+    the radio's (min, max), when known. Returns {"verdict": "detected" |
+    "marginal" | "not detected", "reasons": [str], "actions": [{"knob",
+    "value", "why"}]}; knob is one of gain, dwell, settle, retry,
+    all_minors, none (nothing in this script can fix it: channel, antenna,
+    transmitter). value is the suggested setting or None. The thresholds
+    are this detector's (see MARGINAL_METRIC); decoding past the bootstrap
+    needs more SNR than detection.
+    """
+    bs = result["bootstrap"]
+    dets = bs["detections"]
+    reasons, actions = [], []
+
+    def act(knob, value, why):
+        actions.append({"knob": knob, "value": value, "why": why})
+
+    def gain_by(delta_db, why):
+        if gain_db is None:
+            act("gain", None, f"{why}: change the gain by {delta_db:+.0f} dB")
+            return
+        lo, hi = gain_range if gain_range else (-np.inf, np.inf)
+        new = round(float(min(max(gain_db + delta_db, lo), hi)), 1)
+        if new == gain_db:
+            reasons.append(
+                f"{why}, but the gain is already at its limit ({gain_db:g} dB)"
+            )
+            act(
+                "none",
+                None,
+                "more signal needs the antenna, a preamplifier or another site",
+            )
+        else:
+            act("gain", new, why)
+
+    clipped = result["clip_fraction"] > MAX_CLIP_FRACTION
+    if clipped:
+        reasons.append(f"clipping on {100 * result['clip_fraction']:.4f}% of samples")
+        gain_by(-GAIN_STEP_DB, "clipping distorts the signal")
+    elif result["power_dbfs"] < MIN_LEVEL_DBFS:
+        reasons.append(f"level {result['power_dbfs']:.1f} dBFS is low")
+        gain_by(TARGET_LEVEL_DBFS - result["power_dbfs"], "raise the level")
+
+    if result["adjacent_vsb_pilot_fraction"] >= MIN_VSB_PILOT_FRACTION:
+        reasons.append(
+            "an adjacent channel carries ATSC 1.0 (8-VSB pilot "
+            f"{100 * result['adjacent_vsb_pilot_fraction']:.1f}% of the captured power)"
+        )
+
+    snr = bs["snr_db"]
+    if len(dets) >= min_bootstraps:
+        verdict = "detected"
+        if snr is not None and snr < LOW_MARGIN_SNR_DB:
+            verdict = "marginal"
+            reasons.append(
+                f"bootstrap SNR {snr:.1f} dB is within 6 dB of the detection limit (~-10 dB)"
+            )
+            act("retry", None, "a weak signal varies; another capture may do better")
+    elif dets:
+        verdict = "marginal"
+        reasons.append(
+            f"{len(dets)} bootstrap(s) in {result['duration_s']:.1f} s, need {min_bootstraps}"
+        )
+        starts = [d["sample_start"] for d in dets]
+        period_s = MAX_FRAME_S
+        if len(starts) > 1:
+            period_s = (
+                (starts[-1] - starts[0]) / (len(starts) - 1) / result["sample_rate"]
+            )
+        act(
+            "dwell", round((min_bootstraps + 1) * period_s, 1), "room for enough Frames"
+        )
+    elif bs["max_metric"] >= MARGINAL_METRIC:
+        verdict = "marginal"
+        reasons.append(
+            f"a bootstrap-like correlation (metric {bs['max_metric']:.3f}) is below "
+            f"the threshold {DETECT_THRESHOLD}: the signal is too weak"
+        )
+        if not clipped and result["power_dbfs"] >= MIN_LEVEL_DBFS:
+            act("retry", None, "a weak signal varies; another capture may do better")
+            act(
+                "none",
+                None,
+                "more signal needs the antenna, a preamplifier or another site",
+            )
+        act(
+            "dwell",
+            max(MAX_FRAME_S + 0.5, 2 * result["duration_s"]),
+            "more Frames to catch",
+        )
+    else:
+        verdict = "not detected"
+        if result["vsb_pilot_fraction"] >= MIN_VSB_PILOT_FRACTION:
+            reasons.append(
+                "the channel carries ATSC 1.0 (8-VSB pilot "
+                f"{100 * result['vsb_pilot_fraction']:.1f}% of the captured power)"
+            )
+            act("none", None, "not ATSC 3.0: choose another channel")
+        else:
+            if result["duration_s"] < FALLBACK_SEARCH_S:
+                reasons.append(
+                    f"{result['duration_s']:.1f} s may hold no bootstrap (Frames last up "
+                    f"to {MAX_FRAME_S:g} s)"
+                )
+                act("dwell", FALLBACK_SEARCH_S, "cover the longest Frame")
+            if not all_minors and not fallback:
+                act("all_minors", True, "only bootstrap version 0.0 was searched")
+            if not clipped and result["power_dbfs"] >= MIN_LEVEL_DBFS:
+                reasons.append("no bootstrap-like correlation at a usable level")
+                act(
+                    "none",
+                    None,
+                    "no ATSC 3.0 here: check the channel, antenna and transmitter",
+                )
+
+    if len(dets) > 1:
+        cfos = [d["cfo_hz"] for d in dets]
+        if max(cfos) - min(cfos) > MAX_CFO_SPREAD_HZ:
+            reasons.append(
+                f"CFO drifts {max(cfos) - min(cfos):.0f} Hz across bootstraps"
+            )
+            act("settle", None, "a longer settle lets the LO stabilise first")
+    return {"verdict": verdict, "reasons": reasons, "actions": actions}
+
+
+def print_diagnosis(diag: dict):
+    print(f"  Detection: {diag['verdict']}")
+    for r in diag["reasons"]:
+        print(f"    because {r}")
+    for a in diag["actions"]:
+        value = a["value"]
+        shown = "" if value is None or isinstance(value, bool) else f" {value:g}"
+        print(f"    try: {a['knob']}{shown} ({a['why']})")
 
 
 def print_report(result: dict, fs: float):
@@ -672,6 +856,8 @@ def validation_meta(result: dict) -> dict:
             "method": "A/321 symbol-0 matched filter, 8 sub-blocks, both orientations",
         }
     )
+    if "diagnosis" in result:
+        out["diagnosis"] = result["diagnosis"]
     return out
 
 
@@ -828,6 +1014,7 @@ class USRPCapture:
                 "gain": self.usrp.get_rx_gain(0),
                 "rf_freq": getattr(tune, "actual_rf_freq", None),
                 "dsp_freq": getattr(tune, "actual_dsp_freq", None),
+                "gain_range": (rng.start(), rng.stop()),
             }
         except Exception as e:
             print(f"ERROR: Failed to configure USRP: {e}")
@@ -915,16 +1102,32 @@ def scan_channels(usrp: USRPCapture, args) -> list:
             active.append(ch)
         else:
             print(f"none (best metric {bs['max_metric']:.3f})")
+        actual = res["actual"]
+        diag = diagnose(
+            res,
+            1,
+            actual["gain"],
+            actual.get("gain_range"),
+            args.all_minors,
+            fallback=False,
+        )
+        if diag["verdict"] != "detected" or diag["actions"]:
+            print_diagnosis(diag)
     print("-" * 60)
     print(f"Found {len(active)} channel(s) with ATSC 3.0 bootstraps: {active}")
     return active
 
 
 def verify_file(path: str, min_bootstraps: int, all_minors: bool) -> int:
-    x, fs, _ = load_sigmf(path)
+    x, fs, meta = load_sigmf(path)
     print(f"Verifying {path}: {len(x):,} samples at {fs / 1e6:.4f} MS/s")
     result = analyze_capture(x, fs, min_bootstraps, all_minors)
     print_report(result, fs)
+    print_diagnosis(
+        diagnose(
+            result, min_bootstraps, meta["global"].get("uhd:gain_db"), None, all_minors
+        )
+    )
     return 0 if result["valid"] else 2
 
 
@@ -952,6 +1155,10 @@ def capture_mode(usrp: USRPCapture, args, freq_hz: float, channel) -> int:
     min_bs = 1 if args.validate_only else args.min_bootstraps
     result = analyze_capture(samples, rate, min_bs, args.all_minors)
     print_report(result, rate)
+    result["diagnosis"] = diagnose(
+        result, min_bs, actual["gain"], actual.get("gain_range"), args.all_minors
+    )
+    print_diagnosis(result["diagnosis"])
     if args.validate_only:
         return 0 if result["valid"] else 2
     if not result["valid"] and not args.force:
