@@ -17,6 +17,7 @@ set(LIB_TEST_SOURCES
     test_preamble_demod.cc
     test_symbol_layout.cc
     test_subframe_demod.cc
+    test_plp_decoder.cc
     test_bootstrap_signal.cc
     test_bootstrap_detector.cc
     test_bootstrap_decoder.cc
