@@ -36,18 +36,19 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   `LineExcisor` before bootstrap detect/decode (70d2dcf), marks
   lines on an averaged spectrum (5f77e4e); TVRX gain (d7ba6b0) and RSSI
   NaN (3caad98); GR `bootstrap_detect` block fixed (67c175c).
-- Receive chain in lib (local, not pushed, b8a6a2f..f8bfb1f): L1Decoder,
-  SubframeDemodulator, PlpDecoder (CTI, intra-Subframe HTI, LDM core),
-  FrameReceiver. Replay: L1 CRCs on all 41+40 frames; QPSK 2/15 PLP 16
-  every FEC Block BCH-ok (ch25 23, ch33 14), float+fxp. Unit 795/797.
+- Receive chain in lib: L1Decoder, SubframeDemodulator, PlpDecoder (CTI,
+  intra-Subframe HTI, LDM core), FrameReceiver, StreamReceiver (a71a0da);
+  GR `frame_receiver` (d826892), in `atsc3_rx.grc` (13ac389). Replay and
+  e2e: L1 CRCs on all 41+40 frames; QPSK 2/15 PLP 16 every FEC Block
+  BCH-ok (ch25 23, ch33 14), float+fxp. Unit 795/797.
 - RTL done through 9.9 plus `cp_removal.v`; frame_sync/frame_correlator
   RTL deleted (6aedd94, register map v0.3.0). Stale against the golden
   model (bench fails visibly): `bootstrap_detector.v`.
 
 ## Next
 
-1. GR blocks over FrameReceiver. (capture_iq.py detection diagnosis done,
-   2b2e532; `scanner.py` JSON does not carry it yet.)
+1. Fix AlpDemux's ALP base header from A/330 (see Open), then assert
+   ALP packets in e2e. README `atsc3_rx.grc` paragraph awaits approval.
 2. `ctest -L hw` on a TVRX + UHD 3.15 host (see Open).
 3. Then re-port bootstrap RTL (with `LineExcisor`), 9.10 de-interleavers,
    9.11 LDPC, 9.12 BCH, 9.13 L1 + config sequencer, 9.14 ALP, 9.15
@@ -65,11 +66,11 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
 - The ch25/ch33 captures (62b348e) were recorded on a TVRX2 under
   UHD 4.8 (`core:hw`), not the TVRX / UHD 3.15 target: `ctest -L hw`
   there would test TVRX2 gain ranges, not the TVRX fix (d7ba6b0).
-- `atsc3_rx.grc`: N210 at 12.5 MS/s, resampled to 6.144 for bootstrap
-  (56e1652); later blocks still get 6.144, not the post-bootstrap rate.
-  Never run against a live N210.
-- `main`/`develop` do not configure on this host (Boost 1.90 has no
-  `boost_system`); verified by direct compiles.
+- AlpDemux reads the PC=0 base-header length as 4+7 bits (ch33's 146-byte
+  IPv4 ALP packet `00 90` is length 144); its tests encode the same. A/330
+  text needed (atsc.org refuses fetches). `atsc3_rx.grc` never run live;
+  StreamReceiver has no unit test (no whole-Frame transmitter model).
+- `main`/`develop` do not configure here (Boost 1.90: no `boost_system`).
 - The equalizer needs the Q30 registers (`cfg_min_mag_sq_q30`,
   `cfg_noise_q30`) software derives; the register map still lists
   NOISE_VARIANCE / MIN_CHANNEL_MAGNITUDE as Q1.15 (changing it needs
@@ -88,8 +89,7 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   (or the CI container) pinned to `hdl/docs/toolchain.md` versions.
 - Before merging this branch: no `reuse lint` run yet (not installed).
 - N210 offline here (captures run on another host); hardware tests skip.
-- Register map `angle_tbd`: adopt CORDIC's Q1.15 turns-over-pi format
-  when the phase tracker is ported.
+- Register map `angle_tbd`: adopt CORDIC's Q1.15 turns-over-pi format.
 - Plan 0-8: branch protection (manual); LDPC min-sum vectorization partial;
   real-capture playback never run. ML multipath milestone not started.
 - Dependency licenses (copyleft *): GNU Radio* GPL-3.0, UHD* GPL-3.0,
