@@ -46,8 +46,8 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
 
 ## Next
 
-1. GR blocks over FrameReceiver; capture_iq.py detection diagnosis
-   (user request 2026-12-22: verdict + retry/gain/dwell advice).
+1. GR blocks over FrameReceiver. (capture_iq.py detection diagnosis done,
+   2b2e532; `scanner.py` JSON does not carry it yet.)
 2. `ctest -L hw` on a TVRX + UHD 3.15 host (see Open).
 3. Then re-port bootstrap RTL (with `LineExcisor`), 9.10 de-interleavers,
    9.11 LDPC, 9.12 BCH, 9.13 L1 + config sequencer, 9.14 ALP, 9.15
