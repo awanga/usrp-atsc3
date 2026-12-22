@@ -65,6 +65,11 @@ public:
     size_t symbol_index() const {
         return symbol_;
     }
+    // Continue at symbol l (data symbols of the first Subframe follow the
+    // Preamble symbols in the count).
+    void set_symbol_index(size_t l) {
+        symbol_ = l;
+    }
 
     // De-interleave the num_cells data cells of the current symbol and
     // advance to the next. num_cells must be at most fft_size. T is any
