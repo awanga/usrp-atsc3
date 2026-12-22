@@ -35,9 +35,9 @@ public:
 
 std::vector<uint8_t> make_basic(uint8_t frame_length_mode, uint8_t num_subframes,
                                 uint8_t time_info_flag, uint16_t detail_bytes,
-                                uint8_t first_sub_mimo_mixed = 0) {
+                                uint8_t first_sub_mimo_mixed = 0, uint8_t version = 1) {
     Writer w;
-    w.put(1, 3);                  // L1B_version
+    w.put(version, 3);            // L1B_version
     w.put(0, 1);                  // mimo_scattered_pilot_encoding
     w.put(1, 1);                  // lls_flag
     w.put(time_info_flag, 2);
@@ -278,6 +278,21 @@ TEST(L1DetailTest, ParsesVersion1) {
     EXPECT_EQ(d.version, 1);
     check_detail(d);
     EXPECT_EQ(d.subframes[1].mimo_mixed, 0);
+}
+
+// L1B_first_sub_mimo_mixed came with L1B_version 1 (the current one,
+// 9.2); before it the bit was reserved, sent as the ATSC default '1'
+// (3.2.1) and to be ignored. The ch25 capture sends L1B_version 0 with
+// that bit set, while its Subframe is SISO (its PLPs decode as such).
+TEST(L1BasicTest, MimoMixedIsReservedBeforeVersion1) {
+    auto bits = make_basic(0, 1, 3, 120, 1, 0);
+    L1Basic b;
+    ASSERT_TRUE(parse_l1_basic(bits.data(), &b));
+    EXPECT_EQ(b.version, 0);
+    EXPECT_EQ(b.first_sub_mimo_mixed, 0);
+    bits = make_basic(0, 1, 3, 120, 1, 1);
+    ASSERT_TRUE(parse_l1_basic(bits.data(), &b));
+    EXPECT_EQ(b.first_sub_mimo_mixed, 1);
 }
 
 TEST(L1DetailTest, ParsesVersion2MimoMixedLoop) {

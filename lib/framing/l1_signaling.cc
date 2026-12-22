@@ -93,7 +93,12 @@ bool parse_l1_basic(const uint8_t* bits, L1Basic* b) {
     r.read(&b->first_sub_scattered_pilot_boost, 3);
     r.read(&b->first_sub_sbs_first, 1);
     r.read(&b->first_sub_sbs_last, 1);
+    // L1B_version 1 took this bit from L1B_reserved (9.2); in version 0
+    // it is reserved, sent as '1' (3.2.1) and ignored.
     r.read(&b->first_sub_mimo_mixed, 1);
+    if (b->version < 1) {
+        b->first_sub_mimo_mixed = 0;
+    }
     b->crc = trailing_crc(bits, kL1BasicBits);
     return fec::outer_crc32(bits, kL1BasicBits - 32) == b->crc;
 }
