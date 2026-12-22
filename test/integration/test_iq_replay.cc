@@ -18,11 +18,13 @@
 #include "freq_correction.h"
 #include "iq_source.h"
 #include "iq_source_factory.h"
+#include "framing/l1_decoder.h"
 #include "line_excisor.h"
 #include "resampler.h"
 
 #include <algorithm>
 #include <chrono>
+#include <complex>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -592,6 +594,107 @@ TEST_P(IqReplayTest, FrameSyncTracksBootstraps) {
 }
 
 // Test: Signal quality metrics from capture
+// Test: L1 signaling of every annotated Frame through the library chain:
+// LineExcisor + BootstrapDetector/BootstrapDecoder for timing, CFO and
+// preamble_structure; the Preamble starts right after the 4 bootstrap
+// symbols (A/322 Figure 4.2); CFO removed at the capture rate and resampled
+// to the bsr_coefficient rate from that exact (fractional) position;
+// L1Decoder. Each Frame must pass both CRC-32s (A/322 6.1.2.2), an oracle
+// independent of the receiver. The annotations only locate the windows.
+TEST_P(IqReplayTest, L1SignalingDecodesEveryFrame) {
+    if (!needs_resampling_) {
+        GTEST_SKIP() << "capture at the bootstrap rate (synthetic, no Preamble)";
+    }
+    const auto fs_int = static_cast<uint64_t>(std::llround(sample_rate_));
+    std::ifstream file(capture_file_, std::ios::binary);
+    ASSERT_TRUE(file.is_open());
+    const size_t pre = 8192;
+    const size_t window = pre + static_cast<size_t>(0.03 * sample_rate_);
+    framing::L1Decoder l1;
+    size_t basic_ok = 0, detail_ok = 0, frames = 0;
+    for (size_t ann : bootstraps_) {
+        if (ann < pre) {
+            continue;
+        }
+        const size_t w0 = ann - pre;
+        std::vector<std::complex<float>> f32(window);
+        file.clear();
+        file.seekg(static_cast<std::streamoff>(w0 * sizeof(std::complex<float>)));
+        file.read(reinterpret_cast<char*>(f32.data()),
+                  static_cast<std::streamsize>(window * sizeof(std::complex<float>)));
+        if (static_cast<size_t>(file.gcount()) < window * sizeof(std::complex<float>)) {
+            continue;  // Frame runs past the end of the capture
+        }
+        frames++;
+        std::vector<sample_t> raw(window);
+        for (size_t i = 0; i < window; i++) {
+            raw[i] = from_complex_float(f32[i]);
+        }
+
+        std::vector<sample_t> buf = bootstrap_stream(raw.data(), raw.size());
+        sync::BootstrapDetector detector;
+        sync::BootstrapDetection det = detector.process(buf.data(), buf.size());
+        ASSERT_TRUE(det.detected) << "frame at " << ann;
+        ASSERT_LE(det.sample_index + sync::BootstrapDecoder::kInputLength, buf.size());
+        sync::FreqCorrectionConfig fc;
+        fc.sample_rate_hz = sync::kBootstrapSampleRateHz;
+        fc.initial_cfo_hz = det.cfo_hz;
+        sync::FreqCorrection corrector(fc);
+        std::vector<sample_t> corrected(buf.size());
+        corrector.process(buf.data(), corrected.data(), buf.size());
+        sync::BootstrapDecoder decoder;
+        sync::BootstrapDecodeResult r;
+        ASSERT_TRUE(decoder.decode(corrected.data() + det.sample_index, &r)) << "frame at " << ann;
+        ASSERT_EQ(r.integer_cfo_bins, 0);
+
+        // CFO off the capture-rate samples, then resample from the Preamble.
+        fc.sample_rate_hz = sample_rate_;
+        sync::FreqCorrection raw_corrector(fc);
+        std::vector<sample_t> raw_corrected(window);
+        raw_corrector.process(raw.data(), raw_corrected.data(), window);
+        const auto bs = static_cast<uint64_t>(static_cast<int64_t>(det.sample_index) + r.timing_offset);
+        const uint64_t num = (bs + 4 * sync::kBootstrapSymbolLength) * fs_int;
+        const uint64_t den = static_cast<uint64_t>(sync::kBootstrapSampleRateHz);
+        dsp::ResamplerConfig rc;
+        rc.input_rate_hz = fs_int;
+        rc.output_rate_hz = static_cast<uint64_t>(
+            std::llround(sync::bootstrap_post_sample_rate_hz(r.signaling.bsr_coefficient)));
+        dsp::Resampler resampler(rc);
+        ASSERT_TRUE(resampler.set_position({num / den, num % den, den}));
+        std::vector<sample_t> pre_samples(window);
+        const size_t m =
+            resampler.process(raw_corrected.data(), window, pre_samples.data(), pre_samples.size());
+
+        framing::L1DecodeResult res;
+        l1.decode(pre_samples.data(), m, r.signaling.preamble_structure, &res);
+        basic_ok += res.basic_ok;
+        detail_ok += res.detail_ok;
+        EXPECT_TRUE(res.basic_ok) << "frame at " << ann << " (L1-Basic)";
+        EXPECT_TRUE(res.detail_ok) << "frame at " << ann << " (L1-Detail: blocks "
+                                   << res.detail_blocks_ok << "/" << res.detail_blocks
+                                   << (res.unsupported ? ", unsupported feature" : "") << ")";
+        if (frames == 1 && res.detail_ok) {
+            const framing::L1Basic& b = res.basic;
+            std::cout << "L1-Basic: preamble symbols " << res.preamble_symbols
+                      << ", L1-Detail mode " << int(b.l1_detail_fec_type) + 1 << " ("
+                      << b.l1_detail_size_bytes << " bytes), subframes "
+                      << int(b.num_subframes) + 1 << "; L1-Detail version "
+                      << int(res.detail.version) << ", BSID " << res.detail.bsid << std::endl;
+            for (size_t sf = 0; sf < res.detail.subframes.size(); sf++) {
+                for (const auto& plp : res.detail.subframes[sf].plps) {
+                    std::cout << "  subframe " << sf << " PLP " << int(plp.id) << ": fec_type "
+                              << int(plp.fec_type) << " mod " << int(plp.mod) << " cod "
+                              << int(plp.cod) << " TI mode " << int(plp.ti_mode) << ", "
+                              << plp.size << " cells" << std::endl;
+                }
+            }
+        }
+    }
+    std::cout << "L1 decoded on " << frames << " frames: L1-Basic " << basic_ok << ", L1-Detail "
+              << detail_ok << std::endl;
+    EXPECT_GT(frames, 0u);
+}
+
 TEST_P(IqReplayTest, SignalQualityMetrics) {
     auto source = hal::create_file_source(capture_file_, sample_rate_, false);
     ASSERT_NE(source, nullptr);
