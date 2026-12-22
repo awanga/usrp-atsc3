@@ -23,8 +23,7 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
 
 ## Status
 
-- Branch `feature/hdl-port-foundations` rebased onto `develop`
-  2026-10-29; still needs a rebase onto develop 9729ee4 (v1.0.1 merge).
+- Branch rebased onto `develop` 2026-10-29; needs one onto 9729ee4 (v1.0.1).
 - Spec gaps before 9.10 (2026-11-16/17, HISTORY.md), committed one per
   gap: BCH, bit/frequency/CTI/HTI/cell de-interleavers, BBP, L1-Basic/
   L1-Detail, A/321 bootstrap, bootstrap-driven FrameSync, Table 8.9/9.13
@@ -32,23 +31,23 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   v0.2.0), rational resampler, DC-centred carrier mapping (A/322 8.3),
   pilot boosting +-1/A (lib and RTL, register map v0.4.0), preamble
   layout + demodulator, QPSK labels (Table C.1.1, lib and RTL); docs
-  7af7544. Float 827/827 on the old synthetic captures, fxp unit 769/769;
-  integration 28/28 float, 26/26 fxp on the 2026-12-13 ch25/ch33 captures
-  (replay runs per capture; every annotated bootstrap detected, decoded,
-  framed); `e2e_offline_test.py` runs the GR block on both (c6caaa0).
+  7af7544. Replay on the 2026-12-13 ch25/ch33 captures: every bootstrap
+  detected, decoded, framed; `e2e_offline_test.py` runs the GR block (c6caaa0).
   `LineExcisor` before bootstrap detect/decode (70d2dcf), marks
   lines on an averaged spectrum (5f77e4e); TVRX gain (d7ba6b0) and RSSI
   NaN (3caad98); GR `bootstrap_detect` block fixed (67c175c).
+- Receive chain in lib (local, not pushed, b8a6a2f..f8bfb1f): L1Decoder,
+  SubframeDemodulator, PlpDecoder (CTI, intra-Subframe HTI, LDM core),
+  FrameReceiver. Replay: L1 CRCs on all 41+40 frames; QPSK 2/15 PLP 16
+  every FEC Block BCH-ok (ch25 23, ch33 14), float+fxp. Unit 795/797.
 - RTL done through 9.9 plus `cp_removal.v`; frame_sync/frame_correlator
   RTL deleted (6aedd94, register map v0.3.0). Stale against the golden
   model (bench fails visibly): `bootstrap_detector.v`.
 
 ## Next
 
-1. Receive-chain wiring: L1-Basic demap/decode (cells from
-   PreambleDemodulator, mode = preamble_structure % 5 + 1), L1-Detail,
-   data symbols/PLP cells, GR blocks. Captures decode bsr_coefficient 2,
-   preamble_structure 10 (ch25) and 27 (ch33).
+1. GR blocks over FrameReceiver; capture_iq.py detection diagnosis
+   (user request 2026-12-22: verdict + retry/gain/dwell advice).
 2. `ctest -L hw` on a TVRX + UHD 3.15 host (see Open).
 3. Then re-port bootstrap RTL (with `LineExcisor`), 9.10 de-interleavers,
    9.11 LDPC, 9.12 BCH, 9.13 L1 + config sequencer, 9.14 ALP, 9.15
@@ -58,9 +57,11 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
 
 - FrameSync: time-aligned frame length only. Resampler: 512x64 Q1.15
   branches = 64 KB ROM for an RTL port; revisit when porting.
-- Not done in lib: CDL (inter-subframe HTI); nothing fills
-  `Atsc3Config`; cell block r=0, time block CTI-only until the PLP chain;
-  register map `c_source` cites removed `l1_decoder.h` (needs approval).
+- Not done in lib: CDL (inter-subframe HTI), MIMO, LDM enhanced layer,
+  bonding; nothing fills `Atsc3Config`; FrameReceiver allocates per
+  Frame; register map `c_source` cites removed `l1_decoder.h` (approval).
+- ch25 PLP0 (LDM core, QPSK 9/15) is below threshold (core SINR ~2.2
+  dB); ch33 PLP0/1 (64/256-QAM 11/15) far below: only PLP 16 decodes.
 - The ch25/ch33 captures (62b348e) were recorded on a TVRX2 under
   UHD 4.8 (`core:hw`), not the TVRX / UHD 3.15 target: `ctest -L hw`
   there would test TVRX2 gain ranges, not the TVRX fix (d7ba6b0).
@@ -77,11 +78,11 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   buffers them for the estimate (bench uses a behavioural buffer): 9.16.
 - linear_interp formal needs ~21 min (yices) and a 4000 s limit; its
   proof is shrunk (6 carriers, 4-bit divider, always-ready handshake);
-  3+ pilot lists, stalls and the flags are simulation-only.
+  3+ pilot lists, stalls and the flags are simulation-only. Formal
+  harnesses other than pilot_extractor not re-timed with yices.
 - Throughput (9.17): freq_correction 18 cycles/sample, FFT ~192.5k
   cycles per 8K symbol vs a ~16 cycles/sample budget at 100 MHz;
   `ofdm_frontend_tb` `realtime_budget_8k` is an expected failure.
-- Formal harnesses other than pilot_extractor not re-timed with yices.
 - CI runs no HDL: `ci.yml` is ubuntu-22.04 (older Verilator/Yosys) and
   SymbiYosys 0.68 is a source install here. Needs an ubuntu-24.04 job
   (or the CI container) pinned to `hdl/docs/toolchain.md` versions.
