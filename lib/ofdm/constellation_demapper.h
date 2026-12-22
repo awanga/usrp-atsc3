@@ -51,6 +51,15 @@ struct DemapperConfig {
     int8_t llr_clip = 127;
 };
 
+// Per-cell LLR weight for demap_weighted(): the cell's SNR relative to the
+// one noise_variance implies, e.g. |H_k|^2 / sigma_k^2 x noise_variance
+// after zero-forcing equalization (a faded carrier gets a small weight).
+#ifdef ATSC3_FIXED_POINT
+using cell_weight_t = uint32_t;  // Q16.16
+#else
+using cell_weight_t = float;
+#endif
+
 // Demapping result for one OFDM symbol
 struct DemapResult {
     // Soft LLRs for all bits
@@ -98,6 +107,12 @@ public:
     // llr_out: Output buffer (must have room for num_symbols * bits_per_symbol)
     // Returns: Number of LLRs written
     size_t demap(const sample_t* symbols, size_t num_symbols, int8_t* llr_out) const;
+
+    // As demap(), with cell i's LLRs those of a demapper configured with
+    // noise_variance / weights[i] (rounded and clipped once, after the
+    // weighting). Returns the number of LLRs written.
+    size_t demap_weighted(const sample_t* symbols, const cell_weight_t* weights, size_t num_symbols,
+                          int8_t* llr_out) const;
 
     // Demap a single symbol
     // symbol: Equalized QAM symbol
@@ -214,11 +229,23 @@ private:
     // Build bit mapping tables
     void build_bit_mappings();
 
+    // LLR scale: 1 / noise_variance, folded with the table scale under
+    // ATSC3_FIXED_POINT (Q16.16, at most kMaxLlrScaleQ16).
+#ifdef ATSC3_FIXED_POINT
+    using llr_scale_t = int64_t;
+#else
+    using llr_scale_t = float;
+#endif
+    llr_scale_t base_scale() const;
+
+    // One symbol's bits_per_symbol_ LLRs at the given scale.
+    void demap_one(sample_t symbol, llr_scale_t scale, int8_t* llr_out) const;
+
     // Compute LLR for a single bit using max-log approximation
     // symbol: Received symbol
     // bit_index: Which bit (0 = MSB)
     // Returns: LLR value (clamped to int8_t range)
-    int8_t compute_llr_max_log(sample_t symbol, size_t bit_index) const;
+    int8_t compute_llr_max_log(sample_t symbol, size_t bit_index, llr_scale_t scale) const;
 
     // Compute squared distance between two samples. Under
     // ATSC3_FIXED_POINT this is genuine integer arithmetic returning a
@@ -237,7 +264,7 @@ private:
     // demap_qamXX_fast() functions (QPSK/16/64/256) and, for uniform
     // 1024/4096-QAM (which previously had no fast path at all), the O(M)
     // compute_llr_max_log() fallback. Writes bits_per_symbol_ LLRs to out.
-    void demap_uniform_fixed(sample_t symbol, int8_t* out) const;
+    void demap_uniform_fixed(sample_t symbol, int8_t* out, int64_t scale_q16) const;
 
     // Signed distance (Q1.15) from one received axis coordinate to the
     // nearest decision boundary for axis-bit bit_index, positive meaning

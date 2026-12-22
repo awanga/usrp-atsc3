@@ -635,7 +635,8 @@ float ConstellationDemapper::squared_distance(sample_t a, sample_t b) const {
 }
 #endif
 
-int8_t ConstellationDemapper::compute_llr_max_log(sample_t symbol, size_t bit_index) const {
+int8_t ConstellationDemapper::compute_llr_max_log(sample_t symbol, size_t bit_index,
+                                                  llr_scale_t scale) const {
     // Generic max-log LLR for NUC constellations (slower path) -- no
     // sqrt anywhere, min-log LLR only ever needs squared distances.
 #ifdef ATSC3_FIXED_POINT
@@ -666,7 +667,7 @@ int8_t ConstellationDemapper::compute_llr_max_log(sample_t symbol, size_t bit_in
     // distance_squared_true * 2^30 (two factors of Q1.15), so
     // (distance_squared_q * scale_q16) >> (30+16-...
     int64_t dist_diff = min_dist_1 - min_dist_0;
-    int64_t llr_raw = dist_diff * llr_scale_q16_;
+    int64_t llr_raw = dist_diff * scale;
     // Rescale: dist_diff is true_value * 2^30 (Q1.15 squared twice),
     // llr_scale_q16_ is true_scale * 2^16 -- combined factor 2^46.
     // Bias must be an *unconditional* positive half-unit, not
@@ -704,7 +705,7 @@ int8_t ConstellationDemapper::compute_llr_max_log(sample_t symbol, size_t bit_in
             min_dist_1 = dist;
     }
 
-    float llr = (min_dist_1 - min_dist_0) * llr_scale_;
+    float llr = (min_dist_1 - min_dist_0) * scale;
     float clip = static_cast<float>(config_.llr_clip);
     llr = std::max(-clip, std::min(clip, llr));
     return static_cast<int8_t>(std::round(llr));
@@ -752,7 +753,8 @@ int32_t ConstellationDemapper::axis_bit_distance(int16_t coord_q15, size_t bit_i
     return bit_here ? -best_dist : best_dist;
 }
 
-void ConstellationDemapper::demap_uniform_fixed(sample_t symbol, int8_t* out) const {
+void ConstellationDemapper::demap_uniform_fixed(sample_t symbol, int8_t* out,
+                                                int64_t scale_q16) const {
     int16_t i_q15 = symbol.real();
     int16_t q_q15 = symbol.imag();
     if (config_.modulation == config::Modulation::QPSK) {
@@ -772,7 +774,7 @@ void ConstellationDemapper::demap_uniform_fixed(sample_t symbol, int8_t* out) co
     auto llr_from_dist = [&](int32_t dist_q15) -> int8_t {
         // dist_q15 is Q1.15 (true_dist * 2^15); llr_scale_q16_ is Q16.16
         // (true_scale * 2^16); combined factor 2^31.
-        int64_t llr_raw = static_cast<int64_t>(dist_q15) * llr_scale_q16_;
+        int64_t llr_raw = static_cast<int64_t>(dist_q15) * scale_q16;
         constexpr int kShift = 31;
         // Unconditional positive bias -- see compute_llr_max_log()'s
         // comment on this exact same fix (>> is floor-division, not
@@ -797,18 +799,55 @@ void ConstellationDemapper::demap_uniform_fixed(sample_t symbol, int8_t* out) co
 }
 #endif
 
+// Largest Q16.16 scale for which the max-log product stays inside int64:
+// squared-distance differences of Q1.15 points reach 2^33. Any larger
+// scale saturates every LLR with a nonzero distance anyway.
+#ifdef ATSC3_FIXED_POINT
+constexpr int64_t kMaxLlrScaleQ16 = int64_t(1) << 29;
+#endif
+
+ConstellationDemapper::llr_scale_t ConstellationDemapper::base_scale() const {
+#ifdef ATSC3_FIXED_POINT
+    return llr_scale_q16_;
+#else
+    return llr_scale_;
+#endif
+}
+
 void ConstellationDemapper::demap_symbol(sample_t symbol, int8_t* llr_out) const {
+    demap_one(symbol, base_scale(), llr_out);
+}
+
+size_t ConstellationDemapper::demap_weighted(const sample_t* symbols, const cell_weight_t* weights,
+                                             size_t num_symbols, int8_t* llr_out) const {
+    if (symbols == nullptr || weights == nullptr || llr_out == nullptr) {
+        return 0;
+    }
+    for (size_t i = 0; i < num_symbols; ++i) {
+#ifdef ATSC3_FIXED_POINT
+        int64_t scale =
+            (static_cast<int64_t>(llr_scale_q16_) * weights[i] + (int64_t(1) << 15)) >> 16;
+        scale = std::min(scale, kMaxLlrScaleQ16);
+#else
+        float scale = llr_scale_ * weights[i];
+#endif
+        demap_one(symbols[i], scale, llr_out + i * bits_per_symbol_);
+    }
+    return num_symbols * bits_per_symbol_;
+}
+
+void ConstellationDemapper::demap_one(sample_t symbol, llr_scale_t scale, int8_t* llr_out) const {
 #ifdef ATSC3_FIXED_POINT
     // The boundary slicer covers every uniform QAM order (QPSK through
     // 4096-QAM) directly on native Q1.15 samples -- no
     // q15_to_float, no denormalize round trip. NUC modes stay on
     // compute_llr_max_log() (now genuine fixed-point internally too).
     if (!is_nuc_modulation(config_.modulation)) {
-        demap_uniform_fixed(symbol, llr_out);
+        demap_uniform_fixed(symbol, llr_out, scale);
         return;
     }
     for (size_t b = 0; b < bits_per_symbol_; ++b) {
-        llr_out[b] = compute_llr_max_log(symbol, b);
+        llr_out[b] = compute_llr_max_log(symbol, b, scale);
     }
 #else
     // Extract I/Q coordinates
@@ -819,16 +858,16 @@ void ConstellationDemapper::demap_symbol(sample_t symbol, int8_t* llr_out) const
     if (!is_nuc_modulation(config_.modulation)) {
         switch (config_.modulation) {
             case config::Modulation::QPSK:
-                demap_qpsk_fast(i_coord, q_coord, llr_scale_, config_.llr_clip, llr_out);
+                demap_qpsk_fast(i_coord, q_coord, scale, config_.llr_clip, llr_out);
                 return;
             case config::Modulation::QAM16:
-                demap_qam16_fast(i_coord, q_coord, llr_scale_, config_.llr_clip, llr_out);
+                demap_qam16_fast(i_coord, q_coord, scale, config_.llr_clip, llr_out);
                 return;
             case config::Modulation::QAM64:
-                demap_qam64_fast(i_coord, q_coord, llr_scale_, config_.llr_clip, llr_out);
+                demap_qam64_fast(i_coord, q_coord, scale, config_.llr_clip, llr_out);
                 return;
             case config::Modulation::QAM256:
-                demap_qam256_fast(i_coord, q_coord, llr_scale_, config_.llr_clip, llr_out);
+                demap_qam256_fast(i_coord, q_coord, scale, config_.llr_clip, llr_out);
                 return;
             default:
                 break;
@@ -837,7 +876,7 @@ void ConstellationDemapper::demap_symbol(sample_t symbol, int8_t* llr_out) const
 
     // Fallback to generic max-log for NUC and higher-order QAM
     for (size_t b = 0; b < bits_per_symbol_; ++b) {
-        llr_out[b] = compute_llr_max_log(symbol, b);
+        llr_out[b] = compute_llr_max_log(symbol, b, scale);
     }
 #endif
 }
@@ -870,7 +909,7 @@ size_t ConstellationDemapper::demap(const sample_t* symbols, size_t num_symbols,
     // path and fell all the way through to the O(M) fallback below).
     if (!is_nuc_modulation(config_.modulation)) {
         for (size_t i = 0; i < num_symbols; ++i) {
-            demap_uniform_fixed(symbols[i], out);
+            demap_uniform_fixed(symbols[i], out, llr_scale_q16_);
             out += bits_per_symbol_;
         }
         return num_symbols * bits_per_symbol_;

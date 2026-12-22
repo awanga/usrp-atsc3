@@ -806,6 +806,51 @@ TEST(ConstellationDemapperTest, FixedPointVsReferenceEquivalence) {
 
 #endif  // ATSC3_FIXED_POINT
 
+// Max-log LLRs scale with 1 / noise_variance, so weighting a cell by w must
+// give the LLRs of a demapper configured with noise_variance / w (to within
+// one unit of rounding, which happens once in either path).
+TEST(ConstellationDemapperTest, WeightedDemapEqualsScaledNoiseVariance) {
+    struct Mode {
+        config::Modulation mod;
+        config::CodeRate rate;
+    };
+    const Mode modes[] = {{config::Modulation::QPSK, config::CodeRate::RATE_3_15},
+                          {config::Modulation::QAM64, config::CodeRate::RATE_7_15},
+                          {config::Modulation::NUC_16, config::CodeRate::RATE_8_15},
+                          {config::Modulation::NUC_64, config::CodeRate::RATE_9_15}};
+    const float nv = 0.2f;
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<float> coord(-1.2f, 1.2f);
+    std::uniform_real_distribution<float> wdist(0.1f, 8.0f);
+    for (const Mode& m : modes) {
+        DemapperConfig c;
+        c.modulation = m.mod;
+        c.code_rate = m.rate;
+        c.noise_variance = nv;
+        ConstellationDemapper dm(c);
+        const size_t bps = dm.bits_per_symbol();
+        for (int t = 0; t < 200; t++) {
+            sample_t y = from_complex_float(std::complex<float>(coord(rng), coord(rng)));
+            float w = wdist(rng);
+#ifdef ATSC3_FIXED_POINT
+            cell_weight_t wq = static_cast<cell_weight_t>(std::lround(w * 65536.0f));
+            w = static_cast<float>(wq) / 65536.0f;
+#else
+            cell_weight_t wq = w;
+#endif
+            std::vector<int8_t> got(bps), want(bps);
+            ASSERT_EQ(dm.demap_weighted(&y, &wq, 1, got.data()), bps);
+            DemapperConfig cw = c;
+            cw.noise_variance = nv / w;
+            ConstellationDemapper ref(cw);
+            ref.demap_symbol(y, want.data());
+            for (size_t b = 0; b < bps; b++) {
+                EXPECT_NEAR(got[b], want[b], 1) << "mod " << int(m.mod) << " w " << w << " bit " << b;
+            }
+        }
+    }
+}
+
 }  // namespace
 }  // namespace ofdm
 }  // namespace atsc3
