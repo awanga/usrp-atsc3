@@ -513,5 +513,25 @@ bool save_fftw_wisdom(const std::string& /* path */) {
 
 #endif  // ATSC3_FIXED_POINT
 
+void transform_symbol(FftEngine& fft, const sample_t* in, sample_t* out, sample_t* scratch) {
+#ifdef ATSC3_FIXED_POINT
+    const size_t n = fft.get_size();
+    int log2n = 0;
+    while ((size_t{1} << log2n) < n) {
+        ++log2n;
+    }
+    const int shift = (log2n + 5 + 1) / 2;
+    const int32_t half = int32_t{1} << (shift - 1);
+    for (size_t i = 0; i < n; ++i) {
+        scratch[i] = sample_t(static_cast<int16_t>((int32_t{in[i].real()} + half) >> shift),
+                              static_cast<int16_t>((int32_t{in[i].imag()} + half) >> shift));
+    }
+    fft.process(scratch, out);
+#else
+    (void)scratch;
+    fft.process(in, out);
+#endif
+}
+
 }  // namespace ofdm
 }  // namespace atsc3

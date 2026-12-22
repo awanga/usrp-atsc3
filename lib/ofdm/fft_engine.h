@@ -112,6 +112,17 @@ protected:
     FftEngine() = default;
 };
 
+// Forward FFT of one received OFDM symbol (fft.get_size() samples) into
+// out. Under ATSC3_FIXED_POINT the forward transform is unnormalized and
+// saturates its Q1.15 output, so the symbol is first shifted right by
+// ceil((log2 N + 5) / 2) bits (9 at 8K, 10 at 16K and 32K) into scratch
+// (N samples): input RMS up to 0.5 of full scale then leaves the bins' RMS
+// at least 21 dB below full scale. The shift costs input resolution: at
+// -20 dBFS input the quantization SNR is about 27 dB (8K) or 21 dB
+// (16K/32K); the 2026-12-13 captures run at -5 dBFS (36-42 dB). The float
+// build transforms in directly and ignores scratch.
+void transform_symbol(FftEngine& fft, const sample_t* in, sample_t* out, sample_t* scratch);
+
 // Load FFTW wisdom from file
 // Returns true if wisdom was loaded successfully; always false without the
 // FFTW backend

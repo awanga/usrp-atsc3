@@ -17,13 +17,7 @@
 //      inverse of the Section 7.2.5.2 block interleaver (NP columns),
 //      segmented per Section 6.5.3.1, each block decoded, the blocks
 //      joined, the L1 padding dropped, parse_l1_detail.
-// Under ATSC3_FIXED_POINT the forward FFT is unnormalized and saturates
-// its Q1.15 output (fft_engine.h), so each symbol is first shifted right
-// by ceil((log2 N + 5) / 2) bits (9 at 8K, 10 at 16K and 32K): input RMS up
-// to 0.5 of full scale then leaves the bins' RMS at least 21 dB below full
-// scale. The shift costs input resolution: at -20 dBFS input the
-// quantization SNR is about 27 dB (8K) or 21 dB (16K/32K); the 2026-12-13
-// captures run at -5 dBFS (36-42 dB).
+// Symbols go through ofdm::transform_symbol() (fixed-point scaling).
 // The FFT window starts at the end of each guard interval; the channel
 // estimate absorbs a timing error that stays inside the guard interval
 // (as a phase slope the pilot spacing must resolve).
@@ -81,8 +75,6 @@ public:
                 L1DecodeResult* out);
 
 private:
-    // FFT of the symbol at in (fft.get_size() samples) into bins_.
-    void transform(ofdm::FftEngine& fft, const sample_t* in);
     // Demap n cells with their weights for one coded block and decode it.
     bool decode_block(const L1FecParams& p, const sample_t* cells,
                       const ofdm::cell_weight_t* weights, uint8_t* bits, L1FecResult* r);

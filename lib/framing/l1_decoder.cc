@@ -63,25 +63,6 @@ ofdm::FftEngine& L1Decoder::fft_for(size_t size) {
     return *fft_[i];
 }
 
-void L1Decoder::transform(ofdm::FftEngine& fft, const sample_t* in) {
-#ifdef ATSC3_FIXED_POINT
-    const size_t n = fft.get_size();
-    int log2n = 0;
-    while ((size_t{1} << log2n) < n) {
-        ++log2n;
-    }
-    const int shift = (log2n + 5 + 1) / 2;
-    const int32_t half = int32_t{1} << (shift - 1);
-    for (size_t i = 0; i < n; ++i) {
-        fft_in_[i] = sample_t(static_cast<int16_t>((int32_t{in[i].real()} + half) >> shift),
-                              static_cast<int16_t>((int32_t{in[i].imag()} + half) >> shift));
-    }
-    fft.process(fft_in_.data(), bins_.data());
-#else
-    fft.process(in, bins_.data());
-#endif
-}
-
 bool L1Decoder::decode_block(const L1FecParams& p, const sample_t* cells,
                              const ofdm::cell_weight_t* weights, uint8_t* bits, L1FecResult* r) {
     ofdm::DemapperConfig dc;
@@ -111,7 +92,7 @@ bool L1Decoder::decode(const sample_t* samples, size_t n, unsigned preamble_stru
     dcfg.fft_size = ps.fft_size;
     dcfg.dx = ps.pilot_dx;
     PreambleDemodulator first(dcfg);
-    transform(fft, samples + ps.guard_interval);
+    ofdm::transform_symbol(fft, samples + ps.guard_interval, bins_.data(), fft_in_.data());
     const size_t cells0 = first.demodulate(bins_.data(), cells_.data(), weights_.data());
 
     L1FecParams bp;
@@ -144,7 +125,8 @@ bool L1Decoder::decode(const sample_t* samples, size_t n, unsigned preamble_stru
         PreambleDemodulator later(dcfg);
         later.demodulate(bins_.data(), cells_.data(), weights_.data());  // symbol 0 again
         for (size_t l = 1; l < np; ++l) {
-            transform(fft, samples + l * sym_len + ps.guard_interval);
+            ofdm::transform_symbol(fft, samples + l * sym_len + ps.guard_interval, bins_.data(),
+                                   fft_in_.data());
             total += later.demodulate(bins_.data(), cells_.data() + total, weights_.data() + total);
         }
     }
