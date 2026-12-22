@@ -46,7 +46,11 @@ struct LdpcConfig {
     // Stop if average LLR magnitude exceeds this value
     float early_term_threshold = 0.0f;
 
-    // Min-sum scaling factor (typically 0.75-0.9 for better performance)
+    // Min-sum scaling factor (typically 0.75-0.9 for better performance).
+    // Normalized min-sum loses badly on heavily punctured codes: every check
+    // message is scaled, so information decays geometrically along runs of
+    // punctured parity bits (L1 signaling, A/322 6.5.2.8, decodes with 1.0).
+    // The fixed-point path uses round(4 x scale) / 4, clamped to 1/4..4/4.
     float min_sum_scale = 0.75f;
 
     // Use fixed-point (int16_t) internal processing for RTL compatibility

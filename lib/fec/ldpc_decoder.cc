@@ -774,7 +774,7 @@ static inline int16_t sign_fxp(int16_t x) {
 
 void LdpcDecoder::min_sum_iteration_fxp() {
     // Fixed-point layered min-sum decoding using int16_t LLRs
-    // Scaling factor 0.75 = 3/4, implemented as (3*x + 2) >> 2 with rounding
+    // Scaling factor min_sum_scale in quarters: (q*x + 2) >> 2 with rounding
     //
     // For each check node row:
     // 1. Compute VN→CN messages: vn_msg = APP[col] - old_CN→VN[row][idx]
@@ -782,6 +782,8 @@ void LdpcDecoder::min_sum_iteration_fxp() {
     // 3. Update APP: APP[col] += (new_CN→VN - old_CN→VN)
 
     size_t m = H_.num_rows;
+    const int32_t scale_q2 =
+        std::max(1, std::min(4, static_cast<int>(std::lround(config_.min_sum_scale * 4.0f))));
 
     for (size_t row = 0; row < m; ++row) {
         const auto& cols = H_.row_indices[row];
@@ -827,13 +829,11 @@ void LdpcDecoder::min_sum_iteration_fxp() {
         for (size_t idx = 0; idx < degree; ++idx) {
             size_t col = cols[idx];
 
-            // Compute new CN→VN message with min-sum scaling (0.75 = 3/4)
             int16_t this_sign = sign_fxp(vn_msgs[idx]);
             int16_t msg_sign = static_cast<int16_t>(sign_prod * this_sign);
             int16_t msg_mag = (idx == min1_idx) ? min2 : min1;
 
-            // Apply 0.75 scaling: (3*x + 2) >> 2 with rounding
-            int32_t scaled = (static_cast<int32_t>(msg_mag) * 3 + 2) >> 2;
+            int32_t scaled = (static_cast<int32_t>(msg_mag) * scale_q2 + 2) >> 2;
             int16_t new_cn_msg = saturate_i16(msg_sign * scaled);
 
             // Update APP with delta (new - old)

@@ -172,6 +172,10 @@ L1DetailSegmentation l1_detail_segmentation(int mode, size_t detail_size_bytes) 
 L1FecDecoder::L1FecDecoder() : bch_(fec::get_atsc3_bch_config(CodeRate::RATE_3_15, true)) {
     fec::LdpcConfig c;
     c.short_codeword = true;
+    // Plain min-sum: L1 blocks puncture up to 95 % of the parity, and the
+    // 0.75 normalization then costs 3-4 dB (L1-Basic Mode 3) or more
+    // (L1-Detail Mode 3 failed at +7 dB in AWGN; see ldpc_decoder.h).
+    c.min_sum_scale = 1.0f;
     c.code_rate = CodeRate::RATE_3_15;
     ldpc_3_15_ = std::make_unique<fec::LdpcDecoder>(c);
     c.code_rate = CodeRate::RATE_6_15;

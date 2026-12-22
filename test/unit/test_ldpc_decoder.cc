@@ -6,6 +6,7 @@
 // Tests LDPC decoding, convergence, and performance
 
 #include "ldpc_decoder.h"
+#include "ldpc_matrix.h"
 
 #include <algorithm>
 #include <chrono>
@@ -662,6 +663,50 @@ TEST(LdpcDecoderTest, FixedPointEquivalence) {
     // Allow up to 0.1% bit errors due to quantization differences
     double ber = static_cast<double>(bit_errors) / result_float.decoded_bits.size();
     EXPECT_LT(ber, 0.001) << "Bit error rate between float and fixed-point: " << ber;
+}
+
+// An L1-Detail-like block (A/322 6.5.2): 16K 6/15, 680 noisy information
+// bits, the other 5800 shortened (known), and 1 parity bit in 9 sent (the
+// rest punctured, LLR 0). Normalized min-sum (0.75) cannot carry the parity
+// chain across the punctured runs; plain min-sum (1.0) can. The fixed-point
+// path must apply the configured scale, not a fixed 3/4.
+TEST(LdpcDecoderTest, FixedPointHonoursMinSumScale) {
+    auto decoded = [](float scale) {
+        LdpcConfig c;
+        c.short_codeword = true;
+        c.code_rate = config::CodeRate::RATE_6_15;
+        c.use_fixed_point = true;
+        c.min_sum_scale = scale;
+        LdpcDecoder d(c);
+        int ok = 0;
+        for (unsigned t = 0; t < 5; t++) {
+            std::mt19937 rng(t);
+            std::normal_distribution<double> noise(20.0, 10.0);
+            std::vector<uint8_t> info(6480), cw(16200);
+            for (auto& b : info) {
+                b = static_cast<uint8_t>(rng() & 1);
+            }
+            EXPECT_TRUE(fec::ldpc_encode(config::CodeRate::RATE_6_15, true, info.data(), cw.data()));
+            std::vector<int8_t> llr(16200);
+            for (size_t i = 0; i < cw.size(); i++) {
+                double v = 0.0;
+                if (i < 680) {
+                    v = noise(rng);
+                } else if (i < 6480) {
+                    v = 127.0;
+                } else if ((i - 6480) % 9 == 0) {
+                    v = noise(rng);
+                }
+                v = cw[i] ? -v : v;
+                llr[i] = static_cast<int8_t>(std::lround(std::max(-127.0, std::min(127.0, v))));
+            }
+            LdpcResult r = d.decode(llr.data());
+            ok += r.converged && std::equal(info.begin(), info.end(), r.decoded_bits.begin());
+        }
+        return ok;
+    };
+    EXPECT_EQ(decoded(1.0f), 5);
+    EXPECT_EQ(decoded(0.75f), 0);
 }
 
 TEST(LdpcDecoderTest, FixedPointAllCodeRates) {

@@ -15,6 +15,9 @@
 #include "framing/l1_fec.h"
 
 #include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
 #include <random>
 #include <vector>
 
@@ -295,6 +298,46 @@ TEST(L1FecDecoderTest, RepetitionAloneCarriesParity) {
     std::vector<uint8_t> out(200);
     ASSERT_TRUE(dec.decode(p, llr.data(), out.data()));
     EXPECT_EQ(out, info);
+}
+
+// QPSK in AWGN, each bit on its own axis: y = +-1/sqrt(2) + n, n of variance
+// 1 / (2 SNR) per axis (unit-energy cells), LLR = 2 sqrt(2) SNR y. Returns
+// how many of `trials` blocks decode to the transmitted bits.
+int awgn_decodes(L1Kind kind, int mode, size_t ksig, double snr_db, int trials) {
+    L1FecParams p;
+    EXPECT_TRUE(l1_fec_params(kind, mode, ksig, &p));
+    EXPECT_EQ(p.eta, 2u);
+    std::mt19937 rng(static_cast<unsigned>(mode * 7 + ksig));
+    const double snr = std::pow(10.0, snr_db / 10.0);
+    std::normal_distribution<double> noise(0.0, std::sqrt(0.5 / snr));
+    L1FecDecoder dec;
+    int ok = 0;
+    for (int t = 0; t < trials; t++) {
+        std::vector<uint8_t> info(ksig);
+        for (auto& b : info) {
+            b = static_cast<uint8_t>(rng() & 1);
+        }
+        auto bits = transmit(kind, mode, info);
+        std::vector<int8_t> llr(bits.size());
+        for (size_t i = 0; i < bits.size(); i++) {
+            double y = (bits[i] ? -1.0 : 1.0) / std::sqrt(2.0) + noise(rng);
+            double l = 4.0 * 2.0 * std::sqrt(2.0) * snr * y;  // x4 for int8 resolution
+            llr[i] = static_cast<int8_t>(std::lround(std::max(-127.0, std::min(127.0, l))));
+        }
+        std::vector<uint8_t> out(ksig);
+        ok += dec.decode(p, llr.data(), out.data()) && out == info;
+    }
+    return ok;
+}
+
+// The heavily punctured modes must decode well inside their capacity. Bits
+// per cell: L1-Basic Mode 3 200 / 484 = 0.41, L1-Detail Mode 3 (Ksig 512)
+// 512 / 880 = 0.58; the Gaussian-channel limits 2^R - 1 are -4.8 and -3.0
+// dB. At +2 / +3 dB (over 6 dB above) a working decoder loses no blocks;
+// a 0.75-normalized min-sum lost most of them (punctured parity runs).
+TEST(L1FecDecoderTest, PuncturedModesDecodeWellAboveCapacity) {
+    EXPECT_GE(awgn_decodes(L1Kind::BASIC, 3, 200, 2.0, 20), 19);
+    EXPECT_GE(awgn_decodes(L1Kind::DETAIL, 3, 512, 3.0, 20), 19);
 }
 
 TEST(L1FecDecoderTest, UncorrectableBlockFails) {
