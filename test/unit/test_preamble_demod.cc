@@ -134,6 +134,45 @@ TEST(PreambleDemodTest, ResetRestartsAtTheFirstSymbol) {
     EXPECT_LT(std::abs(to_cd(cells[100]) - t0.cells[100]), 0.05);
 }
 
+// Each cell's weight is its SNR: |H_k|^2 / sigma2 at the carrier the cell
+// was sent on, for the test channel of transmit() (ripple +-2.6 dB, about
+// 10 dB SNR) and complex Gaussian noise of variance sigma2 added to the bins.
+TEST(PreambleDemodTest, WeightsAreTheCellSnr) {
+    PreambleDemodulator demod(PreambleDemodConfig{});
+    std::mt19937 rng(5);
+    TxSymbol t = transmit(0, 4, rng);
+    const double sigma2 = 0.009;
+    std::normal_distribution<double> noise(0.0, std::sqrt(sigma2 / 2.0));
+    for (auto& b : t.bins) {
+        b = q(to_cd(b) + cd(noise(rng), noise(rng)));
+    }
+    ofdm::PreambleLayout lay;
+    ASSERT_TRUE(ofdm::preamble_layout(8192, 16, 4, &lay));
+    std::vector<uint32_t> h(lay.data.size());
+    ofdm::FreqDeinterleaver fi;
+    fi.interleaving_sequence(0, lay.data.size(), h.data());
+    std::vector<sample_t> cells(demod.num_cells());
+    std::vector<ofdm::cell_weight_t> w(demod.num_cells());
+    ASSERT_EQ(demod.demodulate(t.bins.data(), cells.data(), w.data()), lay.data.size());
+    double sum = 0.0, sum2 = 0.0;
+    for (size_t p = 0; p < lay.data.size(); ++p) {
+        const double k = lay.data[p];
+        const cd ch = 0.3 * std::exp(cd(0.0, 0.7)) *
+                      (1.0 + 0.3 * std::exp(cd(0.0, -2.0 * M_PI * 3.0 * k / 8192.0)));
+#ifdef ATSC3_FIXED_POINT
+        const double got = static_cast<double>(w[h[p]]) / 65536.0;
+#else
+        const double got = w[h[p]];
+#endif
+        const double err_db = 10.0 * std::log10(got / (std::norm(ch) / sigma2));
+        sum += err_db;
+        sum2 += err_db * err_db;
+    }
+    const double n = static_cast<double>(lay.data.size());
+    EXPECT_NEAR(sum / n, 0.0, 0.5);
+    EXPECT_LT(std::sqrt(sum2 / n), 1.5);
+}
+
 TEST(PreambleDemodTest, RejectsPairsOutsideTableH11) {
     PreambleDemodConfig cfg;
     cfg.dx = 32;  // not used with 8K

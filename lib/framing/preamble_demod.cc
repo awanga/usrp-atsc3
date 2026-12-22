@@ -10,6 +10,7 @@
 #include "config/atsc3_config.h"
 
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 
 namespace atsc3 {
@@ -22,7 +23,8 @@ constexpr unsigned kFirstSymbolCred = 4;
 
 }  // namespace
 
-void PreambleDemodulator::build(size_t fft_size, size_t dx, unsigned cred, SymbolPath* path) {
+void PreambleDemodulator::build(size_t fft_size, size_t dx, unsigned cred, size_t smoothing,
+                                SymbolPath* path) {
     if (!ofdm::preamble_layout(fft_size, dx, cred, &path->layout)) {
         throw std::invalid_argument("PreambleDemodulator: FFT size / Dx not in Table H.1.1");
     }
@@ -61,6 +63,7 @@ void PreambleDemodulator::build(size_t fft_size, size_t dx, unsigned cred, Symbo
     ce.fft_size = fft_size;
     ce.first_active_carrier = path->first_bin;
     ce.num_active_carriers = noc;
+    ce.smoothing_carriers = smoothing;
     path->estimator.set_config(ce);
 
     channel::EqualizerConfig eq;
@@ -76,12 +79,13 @@ PreambleDemodulator::PreambleDemodulator(const PreambleDemodConfig& config) : co
     if (config_.later_cred > 4) {
         throw std::invalid_argument("PreambleDemodulator: Cred_coeff above 4");
     }
-    build(config_.fft_size, config_.dx, kFirstSymbolCred, &first_);
-    build(config_.fft_size, config_.dx, config_.later_cred, &later_);
+    build(config_.fft_size, config_.dx, kFirstSymbolCred, config_.smoothing_carriers, &first_);
+    build(config_.fft_size, config_.dx, config_.later_cred, config_.smoothing_carriers, &later_);
     ofdm::FreqDeinterleaverConfig fd;
     fd.fft_size = config_.fft_size;
     deinterleaver_.set_config(fd);
     scratch_.resize(std::max(first_.layout.data.size(), later_.layout.data.size()));
+    ordered_.resize(scratch_.size());
 }
 
 void PreambleDemodulator::reset() {
@@ -95,7 +99,8 @@ size_t PreambleDemodulator::num_cells() const {
     return (symbol_ == 0 ? first_ : later_).layout.data.size();
 }
 
-size_t PreambleDemodulator::demodulate(const sample_t* bins, sample_t* cells) {
+size_t PreambleDemodulator::demodulate(const sample_t* bins, sample_t* cells,
+                                       ofdm::cell_weight_t* weights) {
     SymbolPath& path = (symbol_ == 0) ? first_ : later_;
     for (ofdm::PilotSymbol& p : path.pilots) {
         p.received_value = bins[p.subcarrier_index];
@@ -103,10 +108,28 @@ size_t PreambleDemodulator::demodulate(const sample_t* bins, sample_t* cells) {
     const channel::ChannelEstimate est = path.estimator.estimate(path.pilots, symbol_);
     const std::vector<uint32_t>& data = path.layout.data;
     for (size_t i = 0; i < data.size(); ++i) {
-        scratch_[i] =
-            path.equalizer.equalize_sample(bins[path.first_bin + data[i]], est.h_estimate[data[i]]);
+        const sample_t h = est.h_estimate[data[i]];
+        scratch_[i].cell = path.equalizer.equalize_sample(bins[path.first_bin + data[i]], h);
+#ifdef ATSC3_FIXED_POINT
+        // |H|^2 (Q30) over the noise (Q30) as Q16.16, saturated.
+        const int64_t h2 = int64_t{h.real()} * h.real() + int64_t{h.imag()} * h.imag();
+        uint64_t w = 1u << 16;
+        if (est.noise_power > 0) {
+            w = static_cast<uint64_t>((h2 << 16) / est.noise_power);
+        }
+        scratch_[i].weight = static_cast<ofdm::cell_weight_t>(
+            std::min<uint64_t>(w, std::numeric_limits<ofdm::cell_weight_t>::max()));
+#else
+        scratch_[i].weight = est.noise_power > 0.0f ? std::norm(h) / est.noise_power : 1.0f;
+#endif
     }
-    deinterleaver_.deinterleave(scratch_.data(), cells, data.size());
+    deinterleaver_.deinterleave(scratch_.data(), ordered_.data(), data.size());
+    for (size_t i = 0; i < data.size(); ++i) {
+        cells[i] = ordered_[i].cell;
+        if (weights != nullptr) {
+            weights[i] = ordered_[i].weight;
+        }
+    }
     ++symbol_;
     return data.size();
 }
