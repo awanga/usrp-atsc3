@@ -348,11 +348,13 @@ in each block's header as:
 
 ### `apps/` — Applications
 
-- `atsc3_rx.grc` — GRC flowgraph; USRP source at 12.5 MS/s → rational
-  resampler to 6.144 MS/s → `bootstrap_detect` → decode blocks → metrics
-  display. The decode blocks are not yet joined into a working receiver
-  (see Signal Chain). On-screen controls: center frequency (MHz), RF gain,
-  volume, service ID.
+- `atsc3_rx.grc` — GRC flowgraph; USRP source at 12.5 MS/s →
+  `frame_receiver` (bootstrap through LDPC/BCH, in `lib/`) → the ALP byte
+  stream of PLP `plp_id` → `alp_demux`, with per-Frame status printed by a
+  message debug block and a spectrum display. ROUTE, service selection and
+  playback blocks are in the file but disabled (not wired yet). On-screen
+  controls: center frequency (MHz), RF gain, volume, service ID. Not yet
+  run against a live N210.
 - `scanner.py` — CLI channel scanner; tunes each channel of
   `config/channel_plan_us.json` and reports whether an A/321 bootstrap is
   present (matched filter shared with `capture_iq.py`), with level, bootstrap
