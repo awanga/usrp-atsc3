@@ -58,6 +58,78 @@ constexpr int32_t kMinMagnitudeSq = 1 << 15;  // 32768, in Q30
 constexpr float kMinMagnitudeSq = 1e-6f;
 #endif
 
+// Replaces h[i] (pilot i, ascending carrier positions pos) by the mean of
+// the h[j] with |pos[j] - pos[i]| <= span and returns the noise power per
+// carrier of the received bins: sum |h_i - mean_i|^2 |X_i|^2 / sum (1 -
+// 1/n_i), since the residual from an n-point mean keeps 1 - 1/n of the
+// noise. X_i = 1 / inverse_reference (real).
+#ifdef ATSC3_FIXED_POINT
+int64_t smooth_pilots(const std::vector<ofdm::PilotSymbol>& pilots, const std::vector<size_t>& pos,
+                      size_t span, std::vector<sample_t>& h) {
+    auto div_round = [](int64_t num, int64_t den) {
+        return num >= 0 ? (num + den / 2) / den : -((-num + den / 2) / den);
+    };
+    const size_t n = h.size();
+    std::vector<sample_t> raw(h);
+    int64_t num = 0;  // sum of |r|^2 |X|^2 n / (n - 1), Q30
+    int64_t den = 0;  // number of pilots with n > 1
+    size_t lo = 0, hi = 0;
+    int64_t sum_re = 0, sum_im = 0;
+    for (size_t i = 0; i < n; ++i) {
+        while (hi < n && pos[hi] <= pos[i] + span) {
+            sum_re += raw[hi].real();
+            sum_im += raw[hi].imag();
+            ++hi;
+        }
+        while (pos[lo] + span < pos[i]) {
+            sum_re -= raw[lo].real();
+            sum_im -= raw[lo].imag();
+            ++lo;
+        }
+        const int64_t cnt = static_cast<int64_t>(hi - lo);
+        h[i] = sample_t(static_cast<int16_t>(div_round(sum_re, cnt)),
+                        static_cast<int16_t>(div_round(sum_im, cnt)));
+        const int64_t inv = pilots[i].inverse_reference.real();
+        if (cnt > 1 && inv != 0) {
+            const int64_t dr = int64_t{raw[i].real()} - h[i].real();
+            const int64_t di = int64_t{raw[i].imag()} - h[i].imag();
+            const int64_t r2 = dr * dr + di * di;  // Q30
+            num += ((r2 << 30) / (inv * inv)) * cnt / (cnt - 1);
+            ++den;
+        }
+    }
+    return den > 0 ? num / den : 0;
+}
+#else
+float smooth_pilots(const std::vector<ofdm::PilotSymbol>& pilots, const std::vector<size_t>& pos,
+                    size_t span, std::vector<sample_t>& h) {
+    const size_t n = h.size();
+    std::vector<sample_t> raw(h);
+    double num = 0.0, den = 0.0;
+    size_t lo = 0, hi = 0;
+    std::complex<double> sum = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        while (hi < n && pos[hi] <= pos[i] + span) {
+            sum += std::complex<double>(raw[hi]);
+            ++hi;
+        }
+        while (pos[lo] + span < pos[i]) {
+            sum -= std::complex<double>(raw[lo]);
+            ++lo;
+        }
+        const double cnt = static_cast<double>(hi - lo);
+        const std::complex<double> mean = sum / cnt;
+        h[i] = sample_t(static_cast<float>(mean.real()), static_cast<float>(mean.imag()));
+        const double inv = pilots[i].inverse_reference.real();
+        if (cnt > 1.0 && inv != 0.0) {
+            num += std::norm(std::complex<double>(raw[i]) - mean) / (inv * inv);
+            den += 1.0 - 1.0 / cnt;
+        }
+    }
+    return den > 0.0 ? static_cast<float>(num / den) : 0.0f;
+}
+#endif
+
 }  // namespace
 
 // Safe complex division with saturation
@@ -186,6 +258,16 @@ ChannelEstimate ChannelEstimator::estimate(const std::vector<ofdm::PilotSymbol>&
         }
     }
 
+    const float raw_snr_db = estimate_snr(pilots, pilot_h);
+
+    // Step 1b: frequency smoothing (pilots must be in ascending carrier
+    // order, as PilotExtractor and PreambleDemodulator give them)
+    if (config_.smoothing_carriers > 0 && pilot_positions.size() == pilot_h.size() &&
+        std::is_sorted(pilot_positions.begin(), pilot_positions.end())) {
+        result.noise_power =
+            smooth_pilots(pilots, pilot_positions, config_.smoothing_carriers, pilot_h);
+    }
+
     // Step 2: Interpolate to all active subcarriers
     result.h_estimate.resize(config_.num_active_carriers);
     interpolate(pilot_h, pilot_positions, result.h_estimate);
@@ -196,7 +278,7 @@ ChannelEstimate ChannelEstimator::estimate(const std::vector<ofdm::PilotSymbol>&
     }
 
     // Step 4: Compute quality metrics
-    result.estimated_snr_db = estimate_snr(pilots, pilot_h);
+    result.estimated_snr_db = raw_snr_db;
     result.mean_phase_error = compute_mean_phase_error(pilots);
     last_snr_db_ = result.estimated_snr_db;
 

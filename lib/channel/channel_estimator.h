@@ -68,6 +68,16 @@ struct ChannelEstimatorConfig {
     // Set to 0 for pure LS (ZF) estimation
     float noise_variance = 0.0f;
 
+    // Frequency smoothing of the LS pilot estimates before interpolation:
+    // each becomes the mean of the LS estimates at the pilots within
+    // +-smoothing_carriers carriers (0 = off). Averaging n pilots cuts the
+    // estimate's noise n-fold, and it also enables noise_power below. An
+    // echo at delay tau keeps the averaging's response at tau, so the span
+    // must stay well inside the coherence bandwidth: 16 carriers at 8K
+    // (843.75 Hz spacing, Dx 4) keeps 98.8 % of a 3 us echo but about half
+    // of a 20 us one (long-delay SFN echoes need a smaller span).
+    size_t smoothing_carriers = 0;
+
     // Enable averaging across symbols (temporal smoothing)
     bool enable_averaging = false;
     float averaging_alpha = 0.1f;  // IIR filter coefficient
@@ -86,6 +96,15 @@ struct ChannelEstimate {
 
     // Mean phase error (radians)
     float mean_phase_error = 0.0f;
+
+    // Noise power per carrier of the received bins, from the LS pilot
+    // residuals around their smoothed values (the per-cell SNR of a
+    // unit-power cell is |H|^2 / noise_power). 0 unless smoothing is on.
+#ifdef ATSC3_FIXED_POINT
+    int64_t noise_power = 0;  // Q30 (squared Q1.15 bins)
+#else
+    float noise_power = 0.0f;
+#endif
 
     // Valid flag
     bool is_valid = false;

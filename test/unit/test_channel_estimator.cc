@@ -9,7 +9,9 @@
 #include "pilot_extractor.h"
 
 #include <cmath>
+#include <complex>
 #include <gtest/gtest.h>
+#include <random>
 #include <vector>
 
 namespace atsc3 {
@@ -736,6 +738,66 @@ TEST(ChannelEstimatorTest, Reconfigure) {
 
     EXPECT_EQ(estimator.get_config().fft_size, 16384u);
     EXPECT_EQ(estimator.get_num_active_carriers(), 13825u);
+}
+
+// Frequency smoothing against an independent model: pilots every 4 carriers
+// (amplitude A = 1.23) through H(k) = 0.3 e^{j0.5} (1 + 0.3 e^{-j 2 pi 20 k /
+// 8192}) (an echo 20 samples late) plus complex Gaussian noise of variance
+// sigma2. Averaging the 9 pilots within +-16 carriers leaves 1/9 of the LS
+// noise sigma2 / A^2 (the echo keeps 99 % of its amplitude, a negligible
+// bias), and the residuals give sigma2 back.
+TEST(ChannelEstimatorTest, SmoothingCutsNoiseAndEstimatesItsPower) {
+    ChannelEstimatorConfig config;
+    config.fft_size = 8192;
+    config.first_active_carrier = 100;
+    config.num_active_carriers = 6400;
+    const double a = 1.23, sigma2 = 0.01;
+    std::mt19937 rng(11);
+    std::normal_distribution<double> noise(0.0, std::sqrt(sigma2 / 2.0));
+    auto truth = [](size_t k) {
+        using cd = std::complex<double>;
+        return 0.3 * std::exp(cd(0.0, 0.5)) *
+               (1.0 + 0.3 * std::exp(cd(0.0, -2.0 * M_PI * 20.0 * double(k) / 8192.0)));
+    };
+    std::vector<ofdm::PilotSymbol> pilots;
+    for (size_t k = 0; k < 6400; k += 4) {
+        const double x = (k / 4) % 3 == 0 ? -a : a;
+        const std::complex<double> y = truth(k) * x + std::complex<double>(noise(rng), noise(rng));
+        ofdm::PilotSymbol p{};
+        p.subcarrier_index = 100 + k;
+        p.type = ofdm::PilotType::SCATTERED;
+#ifdef ATSC3_FIXED_POINT
+        p.inverse_reference = sample_t(float_to_q15(static_cast<float>(1.0 / x)), 0);
+        p.received_value = sample_t(float_to_q15(static_cast<float>(y.real())),
+                                    float_to_q15(static_cast<float>(y.imag())));
+#else
+        p.inverse_reference = sample_t(static_cast<float>(1.0 / x), 0.0f);
+        p.received_value = sample_t(static_cast<float>(y.real()), static_cast<float>(y.imag()));
+#endif
+        pilots.push_back(p);
+    }
+    auto mse = [&](const ChannelEstimate& e) {
+        double err = 0.0;
+        for (size_t k = 0; k < 6400; k += 4) {
+            std::complex<double> h(to_complex_float(e.h_estimate[k]));
+            err += std::norm(h - truth(k));
+        }
+        return err / 1600.0;
+    };
+    ChannelEstimator raw(config);
+    const double raw_mse = mse(raw.estimate(pilots, 0));
+    config.smoothing_carriers = 16;
+    ChannelEstimator smoothed(config);
+    const ChannelEstimate e = smoothed.estimate(pilots, 0);
+    const double ls_noise = sigma2 / (a * a);
+    EXPECT_NEAR(raw_mse / ls_noise, 1.0, 0.15);
+    EXPECT_NEAR(mse(e) / ls_noise, 1.0 / 9.0, 0.04);
+#ifdef ATSC3_FIXED_POINT
+    const double np = static_cast<double>(e.noise_power) / 1073741824.0;
+#else
+    const double np = e.noise_power;
+#endif
+    EXPECT_NEAR(10.0 * std::log10(np / sigma2), 0.0, 0.3);
 }
 
 }  // namespace
