@@ -15,6 +15,7 @@ set(LIB_TEST_SOURCES
     test_resampler.cc
     test_preamble.cc
     test_preamble_demod.cc
+    test_symbol_layout.cc
     test_bootstrap_signal.cc
     test_bootstrap_detector.cc
     test_bootstrap_decoder.cc

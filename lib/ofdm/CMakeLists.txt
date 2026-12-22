@@ -9,6 +9,7 @@ set(OFDM_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/cp_removal.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/pilot_extractor.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/preamble.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/symbol_layout.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/constellation_demapper.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/cell_deinterleaver.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/time_deinterleaver.cc
