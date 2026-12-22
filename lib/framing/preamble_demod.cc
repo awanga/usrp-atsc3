@@ -8,9 +8,9 @@
 #include "preamble_demod.h"
 
 #include "config/atsc3_config.h"
+#include "framing/cell_snr.h"
 
 #include <algorithm>
-#include <limits>
 #include <stdexcept>
 
 namespace atsc3 {
@@ -110,18 +110,7 @@ size_t PreambleDemodulator::demodulate(const sample_t* bins, sample_t* cells,
     for (size_t i = 0; i < data.size(); ++i) {
         const sample_t h = est.h_estimate[data[i]];
         scratch_[i].cell = path.equalizer.equalize_sample(bins[path.first_bin + data[i]], h);
-#ifdef ATSC3_FIXED_POINT
-        // |H|^2 (Q30) over the noise (Q30) as Q16.16, saturated.
-        const int64_t h2 = int64_t{h.real()} * h.real() + int64_t{h.imag()} * h.imag();
-        uint64_t w = 1u << 16;
-        if (est.noise_power > 0) {
-            w = static_cast<uint64_t>((h2 << 16) / est.noise_power);
-        }
-        scratch_[i].weight = static_cast<ofdm::cell_weight_t>(
-            std::min<uint64_t>(w, std::numeric_limits<ofdm::cell_weight_t>::max()));
-#else
-        scratch_[i].weight = est.noise_power > 0.0f ? std::norm(h) / est.noise_power : 1.0f;
-#endif
+        scratch_[i].weight = cell_snr(h, est.noise_power);
     }
     deinterleaver_.deinterleave(scratch_.data(), ordered_.data(), data.size());
     for (size_t i = 0; i < data.size(); ++i) {
