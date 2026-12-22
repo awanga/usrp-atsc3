@@ -8,9 +8,11 @@ options:
 
       For use with USRP N2x0 + TVRX daughterboard
 
-      Complete receive chain with live A/V playback'
+      USRP at 12.5 MS/s -> frame_receiver -> alp_demux; ROUTE, service
+
+      selection and playback blocks are not wired yet'
     copyright: ''
-    description: Complete ATSC 3.0 physical layer receiver with live playback
+    description: ATSC 3.0 physical layer receiver (PLP ALP output)
     gen_cmake: 'On'
     gen_linking: dynamic
     generate_options: qt_gui
@@ -58,66 +60,6 @@ blocks:
     coordinate: [264, 152.0]
     rotation: 0
     state: enabled
-- name: code_rate
-  id: variable
-  parameters:
-    comment: 0=2/15 to 11=13/15
-    value: '6'
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [720, 32.0]
-    rotation: 0
-    state: enabled
-- name: cp_length
-  id: variable
-  parameters:
-    comment: ''
-    value: '1024'
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [384, 32.0]
-    rotation: 0
-    state: enabled
-- name: fft_size
-  id: variable
-  parameters:
-    comment: ''
-    value: '8192'
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [296, 32.0]
-    rotation: 0
-    state: enabled
-- name: modulation
-  id: variable
-  parameters:
-    comment: 0=QPSK, 1=16QAM, 2=64QAM, 3=256QAM
-    value: '2'
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [488, 32.0]
-    rotation: 0
-    state: enabled
-- name: pilot_pattern
-  id: variable
-  parameters:
-    comment: ''
-    value: '5'
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [600, 32.0]
-    rotation: 0
-    state: enabled
 - name: plp_id
   id: variable
   parameters:
@@ -149,18 +91,6 @@ blocks:
     bus_source: false
     bus_structure: null
     coordinate: [456, 152.0]
-    rotation: 0
-    state: enabled
-- name: bootstrap_rate
-  id: variable
-  parameters:
-    comment: 'A/321 bootstrap rate'
-    value: 6.144e6
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [192, 32.0]
     rotation: 0
     state: enabled
 - name: master_clock
@@ -199,53 +129,6 @@ blocks:
     coordinate: [504, 32.0]
     rotation: 0
     state: enabled
-- name: bootstrap_resampling
-  id: variable
-  parameters:
-    comment: 'exact usrp_rate -> bootstrap_rate ratio (1536/3125 at 12.5 MS/s)'
-    value: Fraction(int(bootstrap_rate) * usrp_decim, int(master_clock))
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [608, 32.0]
-    rotation: 0
-    state: enabled
-- name: import_fraction
-  id: import
-  parameters:
-    alias: ''
-    comment: ''
-    imports: from fractions import Fraction
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [712, 32.0]
-    rotation: 0
-    state: enabled
-- name: rational_resampler_0
-  id: rational_resampler_xxx
-  parameters:
-    affinity: ''
-    alias: ''
-    comment: 'To the bootstrap rate. Passband +-2.4 MHz covers the
-      bootstrap (+-2.25 MHz) and CFO; stopband 2.8 MHz'
-    decim: bootstrap_resampling.denominator
-    fbw: '0'
-    interp: bootstrap_resampling.numerator
-    maxoutbuf: '0'
-    minoutbuf: '0'
-    taps: firdes.low_pass(bootstrap_resampling.numerator, usrp_rate * bootstrap_resampling.numerator,
-      2.6e6, 0.4e6)
-    type: ccf
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [160, 344.0]
-    rotation: 0
-    state: enabled
 - name: service_id
   id: variable_qtgui_entry
   parameters:
@@ -261,18 +144,6 @@ blocks:
     bus_source: false
     bus_structure: null
     coordinate: [1008, 32.0]
-    rotation: 0
-    state: enabled
-- name: ti_mode
-  id: variable
-  parameters:
-    comment: 0=None, 1=CTI, 2=HTI
-    value: '1'
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [816, 32.0]
     rotation: 0
     state: enabled
 - name: volume
@@ -311,7 +182,7 @@ blocks:
     bus_structure: null
     coordinate: [568, 656.0]
     rotation: 0
-    state: disabled
+    state: enabled
 - name: atsc3_av_player_0
   id: atsc3_av_player
   parameters:
@@ -332,125 +203,6 @@ blocks:
     coordinate: [1120, 792.0]
     rotation: 0
     state: disabled
-- name: atsc3_bootstrap_detect_0
-  id: atsc3_bootstrap_detect
-  parameters:
-    affinity: ''
-    alias: ''
-    comment: ''
-    maxoutbuf: '0'
-    minoutbuf: '0'
-    threshold: '0.02'
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [312, 344.0]
-    rotation: 0
-    state: enabled
-- name: atsc3_cell_deinterleaver_0
-  id: atsc3_cell_deinterleaver
-  parameters:
-    affinity: ''
-    alias: ''
-    comment: ''
-    fft_size: fft_size
-    maxoutbuf: '0'
-    minoutbuf: '0'
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [568, 456.0]
-    rotation: 0
-    state: enabled
-- name: atsc3_channel_eq_0
-  id: atsc3_channel_eq
-  parameters:
-    affinity: ''
-    alias: ''
-    comment: ''
-    fft_size: fft_size
-    maxoutbuf: '0'
-    minoutbuf: '0'
-    pilot_pattern: pilot_pattern
-    use_mmse: 'True'
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [840, 328.0]
-    rotation: 0
-    state: enabled
-- name: atsc3_constellation_demapper_0
-  id: atsc3_constellation_demapper
-  parameters:
-    affinity: ''
-    alias: ''
-    code_rate: code_rate
-    comment: ''
-    maxoutbuf: '0'
-    minoutbuf: '0'
-    modulation: modulation
-    noise_variance: '0.1'
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [304, 440.0]
-    rotation: 0
-    state: enabled
-- name: atsc3_fec_decode_0
-  id: atsc3_fec_decode
-  parameters:
-    affinity: ''
-    alias: ''
-    code_rate: code_rate
-    codeword_length: '64800'
-    comment: ''
-    max_iterations: '50'
-    maxoutbuf: '0'
-    minoutbuf: '0'
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [304, 640.0]
-    rotation: 0
-    state: disabled
-- name: atsc3_freq_deinterleaver_0
-  id: atsc3_freq_deinterleaver
-  parameters:
-    affinity: ''
-    alias: ''
-    comment: ''
-    fft_size: fft_size
-    maxoutbuf: '0'
-    minoutbuf: '0'
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [816, 456.0]
-    rotation: 0
-    state: enabled
-- name: atsc3_ofdm_demod_0
-  id: atsc3_ofdm_demod
-  parameters:
-    affinity: ''
-    alias: ''
-    comment: ''
-    cp_length: cp_length
-    fft_size: fft_size
-    maxoutbuf: '0'
-    minoutbuf: '0'
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [568, 336.0]
-    rotation: 0
-    state: enabled
 - name: atsc3_route_parser_0
   id: atsc3_route_parser
   parameters:
@@ -501,132 +253,6 @@ blocks:
     bus_source: false
     bus_structure: null
     coordinate: [856, 800.0]
-    rotation: 0
-    state: disabled
-- name: atsc3_time_deinterleaver_0
-  id: atsc3_time_deinterleaver
-  parameters:
-    affinity: ''
-    alias: ''
-    comment: ''
-    maxoutbuf: '0'
-    minoutbuf: '0'
-    ti_depth: '0'
-    ti_mode: ti_mode
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [1104, 448.0]
-    rotation: 0
-    state: disabled
-- name: blocks_char_to_float_0
-  id: blocks_char_to_float
-  parameters:
-    affinity: ''
-    alias: ''
-    comment: ''
-    maxoutbuf: '0'
-    minoutbuf: '0'
-    scale: '1'
-    vlen: '1'
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [1128, 552.0]
-    rotation: 0
-    state: enabled
-- name: qtgui_const_sink_0
-  id: qtgui_const_sink_x
-  parameters:
-    affinity: ''
-    alias: ''
-    alpha1: '1.0'
-    alpha10: '1.0'
-    alpha2: '1.0'
-    alpha3: '1.0'
-    alpha4: '1.0'
-    alpha5: '1.0'
-    alpha6: '1.0'
-    alpha7: '1.0'
-    alpha8: '1.0'
-    alpha9: '1.0'
-    autoscale: 'False'
-    axislabels: 'True'
-    color1: '"blue"'
-    color10: '"red"'
-    color2: '"red"'
-    color3: '"green"'
-    color4: '"black"'
-    color5: '"cyan"'
-    color6: '"magenta"'
-    color7: '"yellow"'
-    color8: '"dark red"'
-    color9: '"dark green"'
-    comment: ''
-    grid: 'True'
-    gui_hint: 2,0,1,1
-    label1: Equalized
-    label10: ''
-    label2: ''
-    label3: ''
-    label4: ''
-    label5: ''
-    label6: ''
-    label7: ''
-    label8: ''
-    label9: ''
-    legend: 'True'
-    marker1: '0'
-    marker10: '0'
-    marker2: '0'
-    marker3: '0'
-    marker4: '0'
-    marker5: '0'
-    marker6: '0'
-    marker7: '0'
-    marker8: '0'
-    marker9: '0'
-    name: '"Constellation"'
-    nconnections: '1'
-    size: '1024'
-    style1: '0'
-    style10: '0'
-    style2: '0'
-    style3: '0'
-    style4: '0'
-    style5: '0'
-    style6: '0'
-    style7: '0'
-    style8: '0'
-    style9: '0'
-    tr_chan: '0'
-    tr_level: '0.0'
-    tr_mode: qtgui.TRIG_MODE_FREE
-    tr_slope: qtgui.TRIG_SLOPE_POS
-    tr_tag: '""'
-    type: complex
-    update_time: '0.10'
-    width1: '1'
-    width10: '1'
-    width2: '1'
-    width3: '1'
-    width4: '1'
-    width5: '1'
-    width6: '1'
-    width7: '1'
-    width8: '1'
-    width9: '1'
-    xmax: '2'
-    xmin: '-2'
-    ymax: '2'
-    ymin: '-2'
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [1104, 328.0]
     rotation: 0
     state: disabled
 - name: qtgui_edit_box_msg_0
@@ -732,97 +358,6 @@ blocks:
     bus_source: false
     bus_structure: null
     coordinate: [304, 840.0]
-    rotation: 0
-    state: enabled
-- name: qtgui_histogram_sink_0
-  id: qtgui_histogram_sink_x
-  parameters:
-    accum: 'False'
-    affinity: ''
-    alias: ''
-    alpha1: '1.0'
-    alpha10: '1.0'
-    alpha2: '1.0'
-    alpha3: '1.0'
-    alpha4: '1.0'
-    alpha5: '1.0'
-    alpha6: '1.0'
-    alpha7: '1.0'
-    alpha8: '1.0'
-    alpha9: '1.0'
-    autoscale: 'True'
-    axislabels: 'True'
-    bins: '100'
-    color1: '"blue"'
-    color10: '"dark blue"'
-    color2: '"red"'
-    color3: '"green"'
-    color4: '"black"'
-    color5: '"cyan"'
-    color6: '"magenta"'
-    color7: '"yellow"'
-    color8: '"dark red"'
-    color9: '"dark green"'
-    comment: 'LLR Distribution
-
-      Shows soft decision quality
-
-      Wider spread = better SNR'
-    grid: 'True'
-    gui_hint: 3,0,1,2
-    label1: LLR Values
-    label10: ''
-    label2: ''
-    label3: ''
-    label4: ''
-    label5: ''
-    label6: ''
-    label7: ''
-    label8: ''
-    label9: ''
-    legend: 'True'
-    marker1: '-1'
-    marker10: '-1'
-    marker2: '-1'
-    marker3: '-1'
-    marker4: '-1'
-    marker5: '-1'
-    marker6: '-1'
-    marker7: '-1'
-    marker8: '-1'
-    marker9: '-1'
-    name: '"LLR Histogram"'
-    nconnections: '1'
-    size: '4096'
-    style1: '1'
-    style10: '1'
-    style2: '1'
-    style3: '1'
-    style4: '1'
-    style5: '1'
-    style6: '1'
-    style7: '1'
-    style8: '1'
-    style9: '1'
-    type: float
-    update_time: '0.20'
-    width1: '1'
-    width10: '1'
-    width2: '1'
-    width3: '1'
-    width4: '1'
-    width5: '1'
-    width6: '1'
-    width7: '1'
-    width8: '1'
-    width9: '1'
-    xmax: '10'
-    xmin: '-10'
-  states:
-    bus_sink: false
-    bus_source: false
-    bus_structure: null
-    coordinate: [1376, 420.0]
     rotation: 0
     state: enabled
 - name: uhd_usrp_source_0
@@ -1265,27 +800,70 @@ blocks:
     coordinate: [8, 280]
     rotation: 0
     state: enabled
+- name: atsc3_frame_receiver_0
+  id: atsc3_frame_receiver
+  parameters:
+    affinity: ''
+    alias: ''
+    comment: 'Bootstrap, L1, Subframe demodulation, time de-interleaving,
+
+      LDPC/BCH in the library; outputs plp_id''s ALP byte stream'
+    max_frame_seconds: '1.0'
+    maxoutbuf: '0'
+    minoutbuf: '0'
+    plp_id: plp_id
+    sample_rate: usrp_rate
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [312, 344.0]
+    rotation: 0
+    state: enabled
+- name: blocks_null_sink_0
+  id: blocks_null_sink
+  parameters:
+    affinity: ''
+    alias: ''
+    bus_structure_sink: '[[0,],]'
+    comment: 'IP packets: route_parser / service_selector once they run'
+    num_inputs: '1'
+    type: byte
+    vlen: '1'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [824, 672.0]
+    rotation: 0
+    state: enabled
+- name: blocks_message_debug_0
+  id: blocks_message_debug
+  parameters:
+    affinity: ''
+    alias: ''
+    comment: 'Per-Frame status: L1, FEC Blocks'
+    en_uvec: 'True'
+    log_level: info
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [568, 456.0]
+    rotation: 0
+    state: enabled
 
 connections:
 - [atsc3_alp_demux_0, '0', atsc3_route_parser_0, '0']
 - [atsc3_alp_demux_0, '0', atsc3_service_selector_0, '0']
-- [atsc3_bootstrap_detect_0, '0', atsc3_ofdm_demod_0, '0']
-- [atsc3_cell_deinterleaver_0, '0', atsc3_freq_deinterleaver_0, '0']
-- [atsc3_channel_eq_0, '0', atsc3_constellation_demapper_0, '0']
-- [atsc3_channel_eq_0, '0', qtgui_const_sink_0, '0']
-- [atsc3_constellation_demapper_0, '0', atsc3_cell_deinterleaver_0, '0']
-- [atsc3_fec_decode_0, '0', atsc3_alp_demux_0, '0']
-- [atsc3_freq_deinterleaver_0, '0', atsc3_time_deinterleaver_0, '0']
-- [atsc3_freq_deinterleaver_0, '0', blocks_char_to_float_0, '0']
-- [atsc3_ofdm_demod_0, '0', atsc3_channel_eq_0, '0']
+- [atsc3_alp_demux_0, '0', blocks_null_sink_0, '0']
+- [atsc3_frame_receiver_0, '0', atsc3_alp_demux_0, '0']
+- [atsc3_frame_receiver_0, frame, blocks_message_debug_0, print]
 - [atsc3_route_parser_0, catalog, atsc3_service_guide_0, catalog]
 - [atsc3_service_guide_0, services, qtgui_edit_box_msg_0, val]
 - [atsc3_service_selector_0, '0', atsc3_av_player_0, '0']
 - [atsc3_service_selector_0, '1', atsc3_av_player_0, '1']
-- [atsc3_time_deinterleaver_0, '0', atsc3_fec_decode_0, '0']
-- [blocks_char_to_float_0, '0', qtgui_histogram_sink_0, '0']
-- [rational_resampler_0, '0', atsc3_bootstrap_detect_0, '0']
-- [uhd_usrp_source_0, '0', rational_resampler_0, '0']
+- [uhd_usrp_source_0, '0', atsc3_frame_receiver_0, '0']
 - [uhd_usrp_source_0, '0', qtgui_freq_sink_0, '0']
 
 metadata:
