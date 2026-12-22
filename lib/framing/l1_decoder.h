@@ -74,6 +74,12 @@ public:
     bool decode(const sample_t* samples, size_t n, unsigned preamble_structure,
                 L1DecodeResult* out);
 
+    // After a decode() with detail_ok: the data cells of the last Preamble
+    // symbol that follow L1-Detail (7.2.5.2), with their SNR weights. They
+    // are the first data cells of the first Subframe (7.2.6.1). Returns
+    // their count (0 otherwise).
+    size_t payload_cells(const sample_t** cells, const ofdm::cell_weight_t** weights) const;
+
 private:
     // Demap n cells with their weights for one coded block and decode it.
     bool decode_block(const L1FecParams& p, const sample_t* cells,
@@ -91,6 +97,8 @@ private:
     std::vector<int8_t> llr_;
     std::vector<uint8_t> bits_;
     std::vector<uint8_t> detail_bits_;
+    size_t payload_begin_ = 0;  // into cells_
+    size_t payload_end_ = 0;
 };
 
 }  // namespace framing

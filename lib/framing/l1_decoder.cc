@@ -63,6 +63,12 @@ ofdm::FftEngine& L1Decoder::fft_for(size_t size) {
     return *fft_[i];
 }
 
+size_t L1Decoder::payload_cells(const sample_t** cells, const ofdm::cell_weight_t** weights) const {
+    *cells = cells_.data() + payload_begin_;
+    *weights = weights_.data() + payload_begin_;
+    return payload_end_ - payload_begin_;
+}
+
 bool L1Decoder::decode_block(const L1FecParams& p, const sample_t* cells,
                              const ofdm::cell_weight_t* weights, uint8_t* bits, L1FecResult* r) {
     ofdm::DemapperConfig dc;
@@ -77,6 +83,7 @@ bool L1Decoder::decode_block(const L1FecParams& p, const sample_t* cells,
 bool L1Decoder::decode(const sample_t* samples, size_t n, unsigned preamble_structure,
                        L1DecodeResult* out) {
     *out = L1DecodeResult{};
+    payload_begin_ = payload_end_ = 0;
     sync::PreambleStructure ps;
     if (!sync::preamble_structure_params(preamble_structure, &ps) || fft_index(ps.fft_size) < 0) {
         return false;
@@ -175,6 +182,10 @@ bool L1Decoder::decode(const sample_t* samples, size_t n, unsigned preamble_stru
     // Figure 6.29: the L1 padding follows the L1-Detail bits.
     detail_bits_.resize(8 * static_cast<size_t>(b.l1_detail_size_bytes));
     out->detail_ok = parse_l1_detail(detail_bits_.data(), detail_bits_.size(), b, &out->detail);
+    if (out->detail_ok) {
+        payload_begin_ = bp.num_cells + t;
+        payload_end_ = total;
+    }
     return out->detail_ok;
 }
 
