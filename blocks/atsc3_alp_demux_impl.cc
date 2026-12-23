@@ -5,7 +5,9 @@
 
 #include "atsc3_alp_demux_impl.h"
 
+#include <algorithm>
 #include <gnuradio/io_signature.h>
+#include <vector>
 
 namespace gr {
 namespace atsc3 {
@@ -25,6 +27,9 @@ alp_demux_impl::alp_demux_impl(int plp_id)
     message_port_register_out(port_ip_out_);
     message_port_register_out(port_ts_out_);
     message_port_register_out(port_sig_out_);
+
+    // A packet is written whole: room for the largest (65535 bytes) twice.
+    set_min_output_buffer(2 * 65536);
 
     reconfigure();
 
@@ -87,10 +92,10 @@ void alp_demux_impl::reconfigure() {
     });
 }
 
-void alp_demux_impl::forecast(int noutput_items, gr_vector_int& ninput_items_required) {
-    // ALP parsing has variable expansion ratio
-    // Conservatively request same amount of input as output
-    ninput_items_required[0] = noutput_items;
+void alp_demux_impl::forecast(int /*noutput_items*/, gr_vector_int& ninput_items_required) {
+    // Queued packets are written without input, so the queue drains after
+    // the input ends.
+    ninput_items_required[0] = pending_packets_.empty() ? 1 : 0;
 }
 
 int alp_demux_impl::general_work(int noutput_items, gr_vector_int& ninput_items,
@@ -120,10 +125,20 @@ int alp_demux_impl::general_work(int noutput_items, gr_vector_int& ninput_items,
         pending_types_.pop_front();
     }
 
-    // Process input data - callbacks will populate pending_packets_
+    // Callbacks fill pending_packets_. frame_receiver tags alp_resync where
+    // an ALP packet starts after a lost Baseband Packet.
     uint8_t plp_to_use = (plp_id_ >= 0) ? static_cast<uint8_t>(plp_id_) : 0;
-    size_t packets_parsed = alp_demux_->process(plp_to_use, in, static_cast<size_t>(available));
-    (void)packets_parsed;
+    const uint64_t first = nitems_read(0);
+    std::vector<tag_t> resyncs;
+    get_tags_in_range(resyncs, 0, first, first + available, pmt::intern("alp_resync"));
+    std::sort(resyncs.begin(), resyncs.end(), tag_t::offset_compare);
+    uint64_t at = first;
+    for (const tag_t& t : resyncs) {
+        alp_demux_->process(plp_to_use, in + (at - first), t.offset - at);
+        alp_demux_->resync();
+        at = t.offset;
+    }
+    alp_demux_->process(plp_to_use, in + (at - first), first + available - at);
 
     // Output newly received packets
     while (!pending_packets_.empty() && produced < noutput_items) {
@@ -143,7 +158,7 @@ int alp_demux_impl::general_work(int noutput_items, gr_vector_int& ninput_items,
 
     // Check for errors
     const auto& stats = alp_demux_->get_stats();
-    error_count_.store(stats.header_errors + stats.crc_errors + stats.reassembly_errors);
+    error_count_.store(stats.header_errors + stats.reassembly_errors + stats.truncated_packets);
 
     consume_each(available);
     return produced;

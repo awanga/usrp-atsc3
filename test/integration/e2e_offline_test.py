@@ -22,9 +22,13 @@ Stages run today:
     code rate of 4/15 or lower (the replay tests' robust PLPs). Every
     Frame must decode with its bootstrap within BOOTSTRAP_TOLERANCE input
     samples of an annotation, and every FEC Block of the PLP must pass
-    BCH. The ALP byte count and alp_demux's packet count are reported, not
-    checked: AlpDemux reads the A/330 base-header length wrongly (TASKS.md
-    Open), and in these captures PLP 16 is mostly padding.
+    BCH. alp_demux must report no error, ALP bytes must yield packets, and
+    each IP packet must agree with its own IPv4 header (total length and
+    header checksum). In these captures PLP 16 is padding apart from one
+    IPv4 packet on ch33.
+  - gr_alp_demux: alp_demux on hand-built A/330 packets (Table 5.1): a
+    lone packet must come out after the input ends, and an "alp_resync"
+    tag must drop the partial packet ahead of it.
   - gr_blocks: the module exports every receiver block.
 ROUTE and service discovery are listed as not run; this is not yet the
 MVP gate.
@@ -248,19 +252,45 @@ def run_frame_receiver(data_path: str, fs: float, plp_id: int, n: int) -> dict:
     demux = atsc3.alp_demux(plp_id)
     packets = PacketCounter()
     frames = blocks.message_debug()
+    ip = blocks.message_debug()
     tb.connect(src, head, rx, alp_bytes)
     tb.connect(rx, demux, packets)
     tb.msg_connect(rx, "frame", frames, "store")
+    tb.msg_connect(demux, "ip_packets", ip, "store")
     tb.run()
+    ip_packets = [
+        bytes(
+            pmt.u8vector_elements(
+                pmt.dict_ref(ip.get_message(i), pmt.intern("data"), pmt.PMT_NIL)
+            )
+        )
+        for i in range(ip.num_messages())
+    ]
     return {
         "frames": [
             pmt.to_python(frames.get_message(i)) for i in range(frames.num_messages())
         ],
         "alp_bytes": len(alp_bytes.data()),
         "alp_packets": packets.packets,
+        "alp_errors": demux.get_error_count(),
+        "ip_packets": ip_packets,
         "fec_blocks": rx.fec_blocks(),
         "fec_blocks_ok": rx.fec_blocks_ok(),
     }
+
+
+def ipv4_header_error(packet: bytes) -> str:
+    """An IP packet disagreeing with its own IPv4 header (RFC 791), or ''."""
+    if len(packet) < 20 or packet[0] >> 4 != 4:
+        return f"{len(packet)}-byte packet is not IPv4"
+    header = (packet[0] & 0x0F) * 4
+    total = int.from_bytes(packet[2:4], "big")
+    if total != len(packet):
+        return f"IPv4 total length {total}, {len(packet)} bytes delivered"
+    s = sum(int.from_bytes(packet[i : i + 2], "big") for i in range(0, header, 2))
+    while s >> 16:
+        s = (s & 0xFFFF) + (s >> 16)
+    return "" if s == 0xFFFF else f"IPv4 header checksum fails ({total}-byte packet)"
 
 
 def check_gr_frame_receiver(data_path: str, meta: dict) -> dict:
@@ -315,14 +345,18 @@ def check_gr_frame_receiver(data_path: str, meta: dict) -> dict:
         f"  FEC Blocks: {r['fec_blocks']} ({blocks_per_frame} per Frame),"
         f" BCH ok {r['fec_blocks_ok']}"
     )
-    print(f"  ALP: {r['alp_bytes']} bytes, {r['alp_packets']} packets from alp_demux")
+    print(
+        f"  ALP: {r['alp_bytes']} bytes; alp_demux: {r['alp_packets']} packets"
+        f" ({len(r['ip_packets'])} IP: {[len(p) for p in r['ip_packets']]} bytes),"
+        f" {r['alp_errors']} errors"
+    )
     if r["fec_blocks"] == 0 or r["fec_blocks_ok"] != r["fec_blocks"]:
         errors.append(f"BCH ok on {r['fec_blocks_ok']} of {r['fec_blocks']} FEC Blocks")
+    if r["alp_errors"]:
+        errors.append(f"alp_demux reported {r['alp_errors']} errors")
     if r["alp_bytes"] and not r["alp_packets"]:
-        print(
-            "  WARNING: ALP bytes but no packet from alp_demux (known AlpDemux"
-            " base-header length defect, not checked here)"
-        )
+        errors.append(f"{r['alp_bytes']} ALP bytes but no packet from alp_demux")
+    errors += [e for e in map(ipv4_header_error, r["ip_packets"]) if e]
     for e in errors[:10]:
         print(f"  ERROR: {e}")
     return {
@@ -332,8 +366,62 @@ def check_gr_frame_receiver(data_path: str, meta: dict) -> dict:
         "fec_blocks": r["fec_blocks"],
         "fec_blocks_ok": r["fec_blocks_ok"],
         "alp_packets": r["alp_packets"],
+        "ip_packets": len(r["ip_packets"]),
         "errors": errors,
     }
+
+
+def alp_single(payload: bytes) -> bytes:
+    """IPv4 ALP packet, PC 0, HM 0 (A/330 Table 5.1)."""
+    return bytes([(len(payload) >> 8) & 0x07, len(payload) & 0xFF]) + payload
+
+
+def run_alp_demux(stream: bytes, resync_at: list) -> tuple:
+    tags = []
+    for offset in resync_at:
+        t = gr.tag_t()
+        t.offset = offset
+        t.key = pmt.intern("alp_resync")
+        t.value = pmt.PMT_T
+        tags.append(t)
+    tb = gr.top_block()
+    src = blocks.vector_source_b(list(stream), False, 1, tags)
+    demux = atsc3.alp_demux(0)
+    sink = blocks.vector_sink_b()
+    tb.connect(src, demux, sink)
+    tb.run()
+    lengths = [
+        pmt.to_long(t.value)
+        for t in sink.tags()
+        if pmt.symbol_to_string(t.key) == "packet_len"
+    ]
+    return bytes(sink.data()), lengths
+
+
+def check_gr_alp_demux() -> dict:
+    """alp_demux drains its queue and honours alp_resync."""
+    print("\n=== GNU Radio alp_demux ===")
+    if GR_IMPORT_ERROR:
+        print(f"  ERROR: GNU Radio module not importable: {GR_IMPORT_ERROR}")
+        return {"success": False, "error": GR_IMPORT_ERROR}
+    a = bytes(range(60))
+    b = bytes(range(100, 200))
+    c = bytes(range(40, 80))
+    errors = []
+    out, lengths = run_alp_demux(alp_single(a), [])
+    if out != a or lengths != [len(a)]:
+        errors.append(f"lone packet: {len(out)} bytes, packet_len {lengths}")
+    partial = alp_single(b)[:30]
+    out, lengths = run_alp_demux(partial + alp_single(c), [len(partial)])
+    if out != c or lengths != [len(c)]:
+        errors.append(f"after alp_resync: {len(out)} bytes, packet_len {lengths}")
+    for e in errors:
+        print(f"  ERROR: {e}")
+    if not errors:
+        print(
+            "  [OK] lone packet out after the input ends; partial packet dropped at alp_resync"
+        )
+    return {"success": not errors, "errors": errors}
 
 
 def check_gr_blocks() -> dict:
@@ -369,6 +457,7 @@ def run_offline_test(capture_file: str) -> dict:
         "tests": {
             "gr_bootstrap": check_gr_bootstrap(capture_file, samples, meta),
             "gr_frame_receiver": check_gr_frame_receiver(capture_file, meta),
+            "gr_alp_demux": check_gr_alp_demux(),
             "gr_blocks": check_gr_blocks(),
         },
         "not_run": NOT_RUN,
