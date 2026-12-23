@@ -1,6 +1,6 @@
 # OpenATSC3 HDL AXI4-Lite Register Map
 
-> Generated from `config/hdl_register_map.json` (v0.4.0) by `hdl/docs/generate_register_map.py`. Edit the JSON, not this file, and re-run the script.
+> Generated from `config/hdl_register_map.json` (v0.5.0) by `hdl/docs/generate_register_map.py`. Edit the JSON, not this file, and re-run the script.
 
 Source of truth for the RTL control plane's default-reset values and host/L1-sequencer write ownership. Generated doc: hdl/docs/axi4lite_register_map.md via hdl/docs/generate_register_map.py. See the HDL port plan for background.
 
@@ -95,9 +95,7 @@ Base address: `0x1000`
 
 | Register | Offset | Format | Reset | Writable by | Notes |
 |---|---|---|---|---|---|
-| `SAMPLE_RATE_HZ` | `0x00` | uint32 | `6250000` | host | System RF sample rate; not L1-signaled. *(`lib/sync/bootstrap_detector.h:BootstrapConfig::sample_rate_hz`)* |
-| `THRESHOLD` | `0x04` | q1_15 | `22937` (0.7) | host | *(`lib/sync/bootstrap_detector.h:BootstrapConfig::threshold`)* |
-| `AVERAGING_WINDOW` | `0x08` | uint32 | `64` | host | Must be >=1 (bugfix/hdl-golden-model-fixes clamps this in C++; RTL should reject 0 at the register-write boundary, see the AXI4-Lite control-plane formal target). *(`lib/sync/bootstrap_detector.h:BootstrapConfig::averaging_window`)* |
+| `THRESHOLD` | `0x00` | q1_15 | `655` (0.02) | host | Read live by the RTL. The bootstrap rate is fixed at 6.144 MS/s by A/321 Section 5.1, so there is no sample-rate register; the CAB metric has no averaging window. *(`lib/sync/bootstrap_detector.h:BootstrapConfig::threshold`)* |
 
 ### `timing_recovery`
 
@@ -164,6 +162,14 @@ Base address: `0x6000`
 | `PHASE_TRACKER_FFT_SIZE` | `0x10` | enum | `FFT_8K` | l1 | Wired from l1_status.FFT_SIZE. *(`lib/sync/freq_correction.h:PilotPhaseTrackerConfig::fft_size`)* |
 | `PHASE_TRACKER_AVERAGING_WINDOW` | `0x14` | uint32 | `4` | host | *(`lib/sync/freq_correction.h:PilotPhaseTrackerConfig::averaging_window`)* |
 | `PHASE_TRACKER_UNWRAP_THRESHOLD` | `0x18` | angle_tbd | *(TBD)* | host | Default is exactly M_PI, which is why this can't use q1_15 (out of [-1,1) range) -- needs the CORDIC angle convention to be finalized before this register's format/reset can be finalized. *(`lib/sync/freq_correction.h:PilotPhaseTrackerConfig::unwrap_threshold`)* |
+
+### `line_excisor`
+
+Base address: `0x7000`
+
+| Register | Offset | Format | Reset | Writable by | Notes |
+|---|---|---|---|---|---|
+| `THRESHOLD_Q4` | `0x00` | uint32 | `256` | host | threshold x 16 (the C++'s llround(threshold * 16)), low 16 bits used; latched at reset. Must exceed 16 (threshold > 1): a value <= 16 raises cfg_threshold_invalid and 256 is used. Sits ahead of bootstrap_detector in the chain but takes the free 0x7000 region so the other blocks keep their addresses. *(`lib/sync/line_excisor.h:LineExcisorConfig::threshold`)* |
 
 ### `channel_estimator`
 

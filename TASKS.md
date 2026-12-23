@@ -46,13 +46,13 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
 - RTL done through 9.9 plus `cp_removal.v`; frame_sync/frame_correlator
   RTL deleted (6aedd94, register map v0.3.0). Bootstrap front end
   re-ported 2026-12-23: CAB `bootstrap_detector.v`, `line_excisor.v`, 2K
-  inverse `fft_engine.v`, `bootstrap_frontend_tb`; formal per-cone PDR.
+  inverse `fft_engine.v`, `bootstrap_frontend_tb`; formal per-cone PDR;
+  register map v0.5.0.
 
 ## Next
 
 1. `ctest -L hw` on a TVRX + UHD 3.15 host (see Open).
-2. Register map v0.5.0 (bootstrap_detector, line_excisor) awaits approval.
-3. Then 9.10 de-interleavers, 9.11 LDPC, 9.12 BCH, 9.13 L1 + config sequencer,
+2. Then 9.10 de-interleavers, 9.11 LDPC, 9.12 BCH, 9.13 L1 + config sequencer,
    9.14 ALP, 9.15 AXI4-Lite, 9.16 end-to-end, 9.17 throughput (`hg_xcku5p_testbed.md`).
 
 ## Open

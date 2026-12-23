@@ -1402,3 +1402,6 @@ below holds the same bit-exact bar against its C++ reference.
   worktree file: stage executable blobs with `--cacheinfo 100755,...`.
 - Register map v0.5.0 drafted (not applied): bootstrap_detector THRESHOLD
   only (reset 655), line_excisor THRESHOLD_Q4 at 0x7000.
+- Register map v0.5.0 applied after approval (same day): bootstrap_detector
+  THRESHOLD at 0x00 (0.02, 655), SAMPLE_RATE_HZ/AVERAGING_WINDOW dropped;
+  line_excisor THRESHOLD_Q4 at 0x7000 (the free region, out of chain order).
