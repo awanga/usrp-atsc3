@@ -44,6 +44,7 @@ declare -A SOURCES=(
 )
 # Extra Yosys commands run after reading the sources, per top.
 declare -A SETUP=(
+    [bootstrap_detector]="chparam -set NCO_HEX \"$RTL_DIR/sync/bootstrap_nco.hex\" bootstrap_detector;"
     [line_excisor]="chparam -set WINDOW_HEX \"$RTL_DIR/sync/line_excisor_window.hex\" line_excisor; chparam -set TWIDDLE_HEX \"$RTL_DIR/ofdm/fft_twiddles_2k.hex\" line_excisor;"
     [fft_engine]="chparam -set TWIDDLE_HEX \"$RTL_DIR/ofdm/fft_twiddles.hex\" fft_engine;"
     [constellation_demapper]="chparam -set NUC2D_HEX \"$RTL_DIR/ofdm/nuc2d.hex\" constellation_demapper; chparam -set NUC1D_HEX \"$RTL_DIR/ofdm/nuc1d.hex\" constellation_demapper;"

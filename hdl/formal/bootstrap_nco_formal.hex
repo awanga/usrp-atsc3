@@ -1,0 +1,6 @@
+// Formal-size NCO ROM for bootstrap_detector_bare.v (NCO_LOG2 = 2). The
+// values do not matter: bootstrap_detector.sby cuts every product.
+7fff0000
+00008001
+80010000
+00007fff

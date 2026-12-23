@@ -37,7 +37,7 @@ BLOCKS = {
     "bootstrap_detector": (
         ["sync/bootstrap_detector.v", "common/cordic.v", "common/udiv_seq.v"],
         [],
-        {},
+        {"NCO_HEX": f'"{RTL / "sync" / "bootstrap_nco.hex"}"'},
     ),
     "line_excisor": (
         ["sync/line_excisor.v", "ofdm/fft_engine.v"],

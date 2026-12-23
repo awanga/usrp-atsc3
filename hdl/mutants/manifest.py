@@ -88,50 +88,46 @@ MUTANTS = [
     ),
     # --- bootstrap_detector -----------------------------------------------
     dict(
-        name="bootstrap_history_wrap_late",
+        name="bootstrap_c_out_tap_off_by_one",
         file="sync/bootstrap_detector.v",
-        find="({1'b0, hidx} == win_n - 1'b1)",
-        replace="({1'b0, hidx} == win_n)",
-        killers=["sim:bootstrap_detector", "bmc:bootstrap_detector"],
+        find="TAP_DB = WIN_C + LAG_B + LAG_C;",
+        replace="TAP_DB = WIN_C + LAG_B + LAG_C + 1;",
+        killers=["sim:bootstrap_detector"],
+    ),
+    dict(
+        name="bootstrap_terms_not_gated",
+        file="sync/bootstrap_detector.v",
+        find="if (term_valid) case (term)",
+        replace="if (1'b1) case (term)",
+        killers=["sim:bootstrap_detector"],
+    ),
+    dict(
+        name="bootstrap_b_out_unrotated_phase",
+        file="sync/bootstrap_detector.v",
+        find="nco_out <= (term == 2'd2);",
+        replace="nco_out <= 1'b0;",
+        killers=["sim:bootstrap_detector"],
     ),
     dict(
         name="bootstrap_divides_below_floor",
         file="sync/bootstrap_detector.v",
-        find="                    if (energetic) begin",
-        replace="                    if (1'b1) begin",
-        killers=["sim:bootstrap_detector", "bmc:bootstrap_detector"],
-    ),
-    dict(
-        name="bootstrap_no_rearm_hysteresis",
-        file="sync/bootstrap_detector.v",
-        find="                            in_det        <= 1'b0;\n"
-        "                            rearm_blocked <= 1'b1;",
-        replace="                            in_det        <= 1'b0;\n"
-        "                            rearm_blocked <= 1'b0;",
+        find="if (rc >= MIN_ENERGY && rb >= MIN_ENERGY) begin",
+        replace="if (rc >= MIN_ENERGY) begin",
         killers=["sim:bootstrap_detector"],
     ),
     dict(
-        name="bootstrap_stays_in_detection",
+        name="bootstrap_ignores_holdoff",
         file="sync/bootstrap_detector.v",
-        find="                            in_det        <= 1'b0;\n"
-        "                            rearm_blocked <= 1'b1;",
-        replace="                            in_det        <= 1'b1;\n"
-        "                            rearm_blocked <= 1'b1;",
-        killers=["bmc:bootstrap_detector"],
-    ),
-    dict(
-        name="bootstrap_sample_count_skips",
-        file="sync/bootstrap_detector.v",
-        find="sample_count <= sample_count + 48'd1;",
-        replace="sample_count <= sample_count + 48'd2;",
-        killers=["sim:bootstrap_detector", "bmc:bootstrap_detector"],
-    ),
-    dict(
-        name="bootstrap_energy_floor_low",
-        file="sync/bootstrap_detector.v",
-        find="MIN_ENERGY  = 64'sd65536;",
-        replace="MIN_ENERGY  = 64'sd32768;",
+        find="!in_det && (u < holdoff_end || !(metric > threshold));",
+        replace="!in_det && !(metric > threshold);",
         killers=["sim:bootstrap_detector"],
+    ),
+    dict(
+        name="bootstrap_reports_truncated_symbol",
+        file="sync/bootstrap_detector.v",
+        find="if (peak_sample >= PEAK_TO_START) begin",
+        replace="if (1'b1) begin",
+        killers=["sim:bootstrap_detector", "bmc:bootstrap_detector"],
     ),
     # --- polyphase_fir -----------------------------------------------------
     dict(

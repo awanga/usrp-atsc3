@@ -6,7 +6,8 @@
 #
 # Proved with ABC's PDR (bit-level, unbounded) rather than smtbmc
 # k-induction: with multipliers cut (below), what remains is 64-bit
-# add/compare datapath plus control, which bit-blasts well, while
+# add/compare datapath, the history RAM and control, which bit-blasts
+# well, while
 # smtbmc/z3 cannot finish even a depth-2 BMC. There is no cover task for
 # the same reason; non-vacuity was instead established by RTL mutants
 # (see bootstrap_detector_formal.v's header).
@@ -23,21 +24,34 @@ abc pdr
 [script]
 # Stage 1: flatten the plain wrapper and expose the internal registers the
 # white-box checks need (see cordic.sby for why this replaces `bind`).
-read_verilog -formal -I. cordic.v
-read_verilog -formal -I. udiv_seq.v
+# The dividers and the CORDIC are stand-ins with free results and free
+# latency (see bootstrap_detector_stubs.v); both cores are proved alone.
+# Black boxes here (their $anyseq cells cannot pass through
+# write_verilog), read for real and flattened in stage 2.
+read_verilog -formal -lib -I. bootstrap_detector_stubs.v
 read_verilog -formal -I. bootstrap_detector.v
 read_verilog -formal -I. bootstrap_detector_bare.v
 hierarchy -top bootstrap_detector_bare
 proc
 flatten
-expose -dff w:\dut.state w:\dut.idx w:\dut.hidx w:\dut.win_n w:\dut.r_sum w:\dut.in_det w:\dut.rearm_blocked w:\dut.div_start w:\dut.div_avg w:\dut.div_a_divisor w:\dut.sample_count
+# The history RAM as 16 registers, so the harness can state an invariant
+# about its slots (see bootstrap_detector_formal.v).
+memory -nomap
+memory_map
+opt_clean
+expose -dff w:\dut.hist_mem*
+expose -dff w:\dut.state w:\dut.step w:\dut.term w:\dut.u w:\dut.in_det w:\dut.holdoff_end w:\dut.peak_sample w:\dut.div_start w:\dut.rc w:\dut.rb
+expose -dff w:\dut.ca_re w:\dut.ca_im w:\dut.cb_re w:\dut.cb_im w:\dut.da_re w:\dut.da_im
+expose -dff w:\dut.db_re w:\dut.db_im w:\dut.ea_re w:\dut.ea_im w:\dut.eb_re w:\dut.eb_im w:\dut.hist_q w:\dut.rd_tap
 write_verilog gen_bootstrap_detector_bare.v
 
 # Stage 2: re-elaborate the generated module plus the formal top.
 design -reset
+read_verilog -formal -I. bootstrap_detector_stubs.v
 read_verilog -formal -I. gen_bootstrap_detector_bare.v
 read_verilog -formal -I. bootstrap_detector_formal.v
 prep -top bootstrap_detector_formal
+flatten
 
 # Abstract every multiplier output to a fresh free value each cycle. The
 # properties here are control-path and protocol only, none depends on a
@@ -45,10 +59,13 @@ prep -top bootstrap_detector_formal
 # for arbitrary products holds for the real ones. Without it the solver
 # stalls on the 16x16 correlation products, the metric square and the CFO
 # products (multiplication is the classic hard case for bit-vector SMT).
+# The history-tap properties are on the RAM path, which has no products.
 # Numerical correctness is test_bootstrap_detector.py's job.
 cutpoint t:$mul
 
-# The formal-size RAMs are 4 entries (plus cordic.v's 14-entry atan ROM),
+# (bootstrap_nco.hex is listed only because read_verilog first elaborates
+# the RTL with its default NCO_HEX; the bare wrapper overrides it.)
+# The formal-size RAMs are 16 and 4 entries,
 # so map them to plain registers rather than SMT arrays -- cheaper for
 # the solver at this size.
 memory_map
@@ -58,8 +75,9 @@ opt_clean
 axi4s_types.vh ../rtl/include/axi4s_types.vh
 cordic_types.vh ../rtl/include/cordic_types.vh
 status_words.vh ../rtl/include/status_words.vh
-cordic.v ../rtl/common/cordic.v
-udiv_seq.v ../rtl/common/udiv_seq.v
+bootstrap_detector_stubs.v
 bootstrap_detector.v ../rtl/sync/bootstrap_detector.v
 bootstrap_detector_bare.v
 bootstrap_detector_formal.v
+bootstrap_nco_formal.hex
+bootstrap_nco.hex ../rtl/sync/bootstrap_nco.hex
