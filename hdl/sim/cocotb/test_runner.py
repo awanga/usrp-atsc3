@@ -136,6 +136,20 @@ BLOCKS = {
 # Integration benches: top module hdl/sim/cocotb/tb/<bench>.v, testbench
 # test_<bench>.py -> (RTL sources relative to RTL, parameters)
 INTEGRATION = {
+    "bootstrap_frontend_tb": (
+        [
+            "sync/line_excisor.v",
+            "ofdm/fft_engine.v",
+            "sync/bootstrap_detector.v",
+            "common/cordic.v",
+            "common/udiv_seq.v",
+        ],
+        {
+            "WINDOW_HEX": f'"{RTL / "sync" / "line_excisor_window.hex"}"',
+            "TWIDDLE_HEX": f'"{RTL / "ofdm" / "fft_twiddles_2k.hex"}"',
+            "NCO_HEX": f'"{RTL / "sync" / "bootstrap_nco.hex"}"',
+        },
+    ),
     "ofdm_frontend_tb": (
         [
             "sync/freq_correction.v",
