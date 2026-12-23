@@ -317,8 +317,9 @@ Concrete implementations:
 - `l1_signaling` — L1-Basic and L1-Detail field parsing (A/322 9.2, 9.3).
 - `baseband_packet` — Baseband packet descrambling and header parsing
   (A/322 5.2).
-- `alp_demux` — ALP (Application Link Protocol) header parsing and PLP
-  demultiplexing.
+- `alp_demux` — ATSC Link-layer Protocol decapsulation (A/330 Section 5):
+  IPv4, link layer signaling and MPEG-2 TS packets, segmentation and
+  concatenation; compressed (ROHC) IP packets are counted, not decompressed.
 - `route_parser` — ROUTE/DASH session announcement and segment reassembly.
 - `service_catalog` — Maintains discovered service list (SLT from ROUTE).
 
@@ -613,7 +614,7 @@ block. Verilator + cocotb testbenches will be added incrementally post-MVP.
 ## References
 
 - **ATSC A/322:2017** — Physical Layer Protocol (ATSC 3.0 standard)
-- **ATSC A/330** — Link-Layer Protocol
+- **ATSC A/330:2025-07** — Link-Layer Protocol
 - **ATSC A/337** — Application Signaling
 - **ATSC A/338** — Layered Coding Transport
 - **GNU Radio OOT Module Guide** — https://wiki.gnuradio.org/index.php/OutOfTreeModules

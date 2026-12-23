@@ -41,7 +41,7 @@ has an end-to-end conformance test.
 | LDPC | A/322 6.1.3, Annex A | From spec | test_ldpc_matrix, test_ldpc_decoder, test_ldpc_waterfall | Min-sum; waterfall is a simplified Monte Carlo |
 | BCH / CRC-32 outer code | A/322 6.1.2 | From spec | test_bch_decoder | |
 | Baseband packets | A/322 5.2 | From spec | test_baseband_packet | Descrambling and header |
-| ALP | A/330 | Not re-checked | test_alp_demux | Predates the spec review |
+| ALP | A/330 5 | From spec | test_alp_demux, e2e_offline_test | IPv4, signaling, MPEG-2 TS (sync, Null Packets, header deletion), segmentation, concatenation; ROHC (Section 6) and LMT/RDT parsing (Section 7) not implemented |
 | ROUTE/DASH | A/331 | Not re-checked | test_route_parser | Predates the spec review |
 
 ## Receive chain wiring
@@ -64,5 +64,5 @@ ctest -L compliance --output-on-failure
 
 - ATSC A/321:2026-06, System Discovery and Signaling
 - ATSC A/322:2026-06, Physical Layer Protocol
-- ATSC A/330, Link-Layer Protocol (ALP)
+- ATSC A/330:2025-07, Link-Layer Protocol (ALP)
 - ATSC A/331, Signaling, Delivery, Synchronization, and Error Protection
