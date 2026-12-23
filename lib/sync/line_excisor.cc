@@ -42,8 +42,8 @@ sample_t conj_sat(sample_t v) {
 LineExcisor::LineExcisor(const LineExcisorConfig& config)
     : config_(config),
       ring_(kN),
-      cis_(kN),
       work_(kN),
+      lines_(kN),
       bins_(kN),
       marked_(kN),
       hits_(kN),
@@ -59,16 +59,15 @@ LineExcisor::LineExcisor(const LineExcisorConfig& config)
     fc.direction = ofdm::FftDirection::kInverse;
     fc.normalize_inverse = true;
     ifft_ = ofdm::FftEngine::create(fc);
+    fc.normalize_inverse = false;
+    synth_ = ofdm::FftEngine::create(fc);
 
     for (size_t i = 0; i < kN; i++) {
         double s = std::sin(M_PI * static_cast<double>(i) / kN);
-        double a = 2.0 * M_PI * static_cast<double>(i) / kN;
 #ifdef ATSC3_FIXED_POINT
         window_[i] = q15(s * s);
-        cis_[i] = sample_t(q15(std::cos(a)), q15(std::sin(a)));
 #else
         window_[i] = static_cast<float>(s * s);
-        cis_[i] = sample_t(static_cast<float>(std::cos(a)), static_cast<float>(std::sin(a)));
 #endif
     }
     reset();
@@ -141,20 +140,21 @@ void LineExcisor::excise_frame() {
     }
     mark_lines();
 
+    if (excised_count_ == 0) {
+        return;
+    }
+    std::fill(work_.begin(), work_.end(), sample_t{});
     for (size_t i = 0; i < excised_count_; i++) {
-        size_t k = excised_[i];
-        const sample_t xk = bins_[k];
-        for (size_t n = 0; n < kN; n++) {
-            const sample_t c = cis_[(k * n) % kN];
-            auto& a = acc_[(first + n) % kN];
+        work_[excised_[i]] = bins_[excised_[i]];
+    }
+    synth_->process(work_.data(), lines_.data());
+    for (size_t n = 0; n < kN; n++) {
+        auto& a = acc_[(first + n) % kN];
 #ifdef ATSC3_FIXED_POINT
-            int64_t re = int64_t{xk.real()} * c.real() - int64_t{xk.imag()} * c.imag();
-            int64_t im = int64_t{xk.real()} * c.imag() + int64_t{xk.imag()} * c.real();
-            a += std::complex<int32_t>(round_shift15(re), round_shift15(im));
+        a += std::complex<int32_t>(lines_[n].real(), lines_[n].imag());
 #else
-            a += std::complex<double>(xk) * std::complex<double>(c);
+        a += std::complex<double>(lines_[n]);
 #endif
-        }
     }
 }
 

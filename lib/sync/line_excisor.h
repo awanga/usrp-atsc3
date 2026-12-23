@@ -22,7 +22,8 @@
 // mean) until no new bin is marked, at most kMaxPasses times, and each
 // line widens by kGuardBins on either side. The marked bins of the
 // current frame are resynthesised, e[n] = sum_k X_k exp(j 2 pi k n / N),
-// and overlap-added. The output is the input minus the lines, kDelay
+// as one unnormalized inverse FFT of the frame's spectrum with every
+// other bin zeroed, and overlap-added. The output is the input minus the lines, kDelay
 // samples later; no other sample value changes, so with no line the
 // output is the input, delayed.
 //
@@ -104,10 +105,11 @@ private:
     void mark_lines();
 
     LineExcisorConfig config_;
-    std::unique_ptr<ofdm::FftEngine> ifft_;  // normalized inverse, FFT(x)/N = conj(IFFT(conj x))
-    std::vector<sample_t> ring_;             // last kFrameLength inputs, by index mod kFrameLength
-    std::vector<sample_t> cis_;              // exp(j 2 pi i / N)
+    std::unique_ptr<ofdm::FftEngine> ifft_;   // normalized inverse, FFT(x)/N = conj(IFFT(conj x))
+    std::unique_ptr<ofdm::FftEngine> synth_;  // unnormalized inverse: the lines
+    std::vector<sample_t> ring_;              // last kFrameLength inputs, by index mod kFrameLength
     std::vector<sample_t> work_;
+    std::vector<sample_t> lines_;
     std::vector<sample_t> bins_;
     std::vector<uint8_t> marked_;
     std::vector<size_t> hits_;
