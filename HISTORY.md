@@ -1360,3 +1360,19 @@ below holds the same bit-exact bar against its C++ reference.
   recipe in `docs/uhd_build.md`; patch kept in ~/uhd-patches.
 - HDL gate: lint 15, synth 13, sim 28; formal needs FORMAL_TIMEOUT=4000 for
   pilot_extractor (~32 min). Pilot mutants 15/15 killed.
+
+## 2026-12-22/23 — receive chain, streaming receiver, ALP
+
+- lib receive chain decodes real Baseband Packets from the ch25/ch33
+  captures: L1Decoder, SubframeDemodulator, PlpDecoder (CTI, intra-
+  Subframe HTI, LDM core), FrameReceiver, StreamReceiver (raw stream in).
+  L1B_first_sub_mimo_mixed is reserved before L1B_version 1 (ch25 sets it).
+- GR `frame_receiver` block; `atsc3_rx.grc` is USRP -> frame_receiver ->
+  alp_demux; e2e offline test runs it (14 Frames, all FEC Blocks BCH-ok).
+- `capture_iq.py` diagnoses detectability and suggests retry/gain/dwell;
+  ch25's strongest line is the upper-adjacent 8-VSB pilot.
+- AlpDemux rewritten to A/330:2025-07 Section 5 (the stand-in misread the
+  Base Header and checked an invented CRC); GR alp_demux lost queued
+  packets at end of input and ignored alp_resync. ch33 PLP 16 carries one
+  144-byte IPv4/UDP packet (172.18.129.20 -> 239.66.80.84:6062); the rest
+  of PLP 16 on both captures is padding.

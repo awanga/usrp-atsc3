@@ -40,15 +40,16 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   intra-Subframe HTI, LDM core), FrameReceiver, StreamReceiver (a71a0da);
   GR `frame_receiver` (d826892), in `atsc3_rx.grc` (13ac389). Replay and
   e2e: L1 CRCs on all 41+40 frames; QPSK 2/15 PLP 16 every FEC Block
-  BCH-ok (ch25 23, ch33 14), float+fxp. Unit 795/797.
+  BCH-ok (ch25 23, ch33 14), float+fxp. AlpDemux per A/330:2025-07 5
+  (a475805; PDF in docs/refs, untracked); GR alp_demux drains and resyncs
+  (b6621f4): ch33's one IPv4 packet passes e2e. Unit 795/797 + ALP.
 - RTL done through 9.9 plus `cp_removal.v`; frame_sync/frame_correlator
   RTL deleted (6aedd94, register map v0.3.0). Stale against the golden
   model (bench fails visibly): `bootstrap_detector.v`.
 
 ## Next
 
-1. Fix AlpDemux's ALP base header from A/330 (see Open), then assert
-   ALP packets in e2e. README `atsc3_rx.grc` paragraph awaits approval.
+1. README/compliance.md ALP edits await approval.
 2. `ctest -L hw` on a TVRX + UHD 3.15 host (see Open).
 3. Then re-port bootstrap RTL (with `LineExcisor`), 9.10 de-interleavers,
    9.11 LDPC, 9.12 BCH, 9.13 L1 + config sequencer, 9.14 ALP, 9.15
@@ -66,10 +67,9 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
 - The ch25/ch33 captures (62b348e) were recorded on a TVRX2 under
   UHD 4.8 (`core:hw`), not the TVRX / UHD 3.15 target: `ctest -L hw`
   there would test TVRX2 gain ranges, not the TVRX fix (d7ba6b0).
-- AlpDemux reads the PC=0 base-header length as 4+7 bits (ch33's 146-byte
-  IPv4 ALP packet `00 90` is length 144); its tests encode the same. A/330
-  text needed (atsc.org refuses fetches). `atsc3_rx.grc` never run live;
-  StreamReceiver has no unit test (no whole-Frame transmitter model).
+- ALP: no ROHC (A/330 6) or LMT/RDT parsing (7). route_parser takes the
+  SLT from ALP signaling; A/331 sends it in LLS over UDP 224.0.23.60:4937.
+  `atsc3_rx.grc` never run live; StreamReceiver has no unit test.
 - `main`/`develop` do not configure here (Boost 1.90: no `boost_system`).
 - The equalizer needs the Q30 registers (`cfg_min_mag_sq_q30`,
   `cfg_noise_q30`) software derives; the register map still lists
