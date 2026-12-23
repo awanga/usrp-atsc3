@@ -5,7 +5,7 @@
 # run_formal.sh — run every formal harness under hdl/formal/
 #
 # smtbmc jobs run all tasks of their .sby file (prove + cover); the
-# bootstrap_detector job runs through prove_pdr.sh (see its header). Each
+# PDR_JOBS run through prove_pdr.sh (see its header). Each
 # job has its own wall-clock limit (FORMAL_TIMEOUT seconds, default 900);
 # running out of time is a failure, never a pass.
 #
@@ -20,7 +20,7 @@ export FORMAL_BUILD="${FORMAL_BUILD:-$(cd .. && pwd)/build/formal}"
 mkdir -p "$FORMAL_BUILD"
 
 SBY_JOBS=(axi4s_skid_buffer udiv_seq cordic cp_removal timing_recovery fft_engine freq_correction pilot_extractor complex_divider linear_interp equalizer constellation_demapper)
-PDR_JOBS=(bootstrap_detector)
+PDR_JOBS=(bootstrap_detector line_excisor)
 jobs=("${SBY_JOBS[@]}" "${PDR_JOBS[@]}")
 [[ $# -gt 0 ]] && jobs=("$@")
 

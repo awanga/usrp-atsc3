@@ -39,6 +39,14 @@ BLOCKS = {
         [],
         {},
     ),
+    "line_excisor": (
+        ["sync/line_excisor.v", "ofdm/fft_engine.v"],
+        [],
+        {
+            "WINDOW_HEX": f'"{RTL / "sync" / "line_excisor_window.hex"}"',
+            "TWIDDLE_HEX": f'"{RTL / "ofdm" / "fft_twiddles_2k.hex"}"',
+        },
+    ),
     "polyphase_fir": (["sync/polyphase_fir.v"], ["sync"], {}),
     "timing_recovery": (
         ["sync/timing_recovery.v", "sync/polyphase_fir.v"],

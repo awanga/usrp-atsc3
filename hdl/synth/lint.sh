@@ -34,6 +34,14 @@ for d in "$RTL_DIR"/*/; do
     iv_args+=("-y" "$d" "-I$d")
 done
 
+# iverilog loses the AXI4S_* port macros' token pasting (axi4s_types.vh)
+# in a module it loads from a -y library, so a module instantiated by
+# name with macro-declared ports is listed here, per instantiating file,
+# and passed to iverilog as a source instead. Verilator needs no list.
+declare -A IV_DEPS=(
+    [sync/line_excisor.v]="ofdm/fft_engine.v"
+)
+
 shopt -s globstar nullglob
 pass=0
 fail=0
@@ -43,7 +51,9 @@ for f in "$RTL_DIR"/**/*.v; do
     {
         verilator --lint-only --quiet-stats --language 1364-2001 -Wall "${vl_args[@]}" "$f" 2>&1 || echo "verilator-2001: exit $?"
         verilator --lint-only --quiet-stats --language 1800-2017 -Wall "${vl_args[@]}" "$f" 2>&1 || echo "verilator-2017: exit $?"
-        iverilog -g2001 -Wall "${iv_args[@]}" -o /dev/null "$f" 2>&1 || echo "iverilog: exit $?"
+        deps=()
+        for dep in ${IV_DEPS[$rel]:-}; do deps+=("$RTL_DIR/$dep"); done
+        iverilog -g2001 -Wall "${iv_args[@]}" -o /dev/null "$f" "${deps[@]}" 2>&1 || echo "iverilog: exit $?"
     } >"$log"
     if [[ -s "$log" ]]; then
         echo "FAIL lint $rel (see ${log#"$HDL_ROOT"/})"

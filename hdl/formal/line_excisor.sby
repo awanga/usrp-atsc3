@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 Alfred Wanga
+#
+# Run via prove_pdr.sh, not sby directly (see that script's header):
+#   hdl/formal/prove_pdr.sh line_excisor
+#
+# Proved with ABC's PDR (bit-level, unbounded), like bootstrap_detector:
+# with the products and the non-ring RAMs cut, what remains is the ring
+# RAM, counters and control, which bit-blasts well. There is no cover
+# task (PDR gives none); non-vacuity is by RTL mutants (see
+# line_excisor_formal.v's header).
+
+[tasks]
+prove
+
+[options]
+mode prove
+
+[engines]
+abc pdr
+
+[script]
+# Stage 1: flatten the plain wrapper and expose the internal registers the
+# white-box checks need (see cordic.sby for why this replaces `bind`).
+# FORMAL_SKIP_ROM_INIT skips the window ROM load: no proved property
+# depends on it, and the ROM is cut below. Both FFTs are stand-ins with
+# free bins and free timing (see fft_engine_stub.v); fft_engine.v is
+# proved alone. A black box here (its $anyseq cells cannot pass through
+# write_verilog), read for real and flattened in stage 2.
+read_verilog -formal -lib -I. fft_engine_stub.v
+read_verilog -formal -I. -DFORMAL_SKIP_ROM_INIT line_excisor.v
+read_verilog -formal -I. line_excisor_bare.v
+hierarchy -top line_excisor_bare
+proc
+flatten
+# The ring as N registers, so the harness can state an invariant about
+# its slots (see line_excisor_formal.v); the other memories stay $mem_v2
+# and are cut below.
+memory -nomap
+memory_map t:$mem_v2 n:*ring_mem* %i
+opt_clean
+expose -dff w:\dut.ring_mem*
+expose -dff w:\dut.state w:\dut.step w:\dut.ring_q w:\dut.ring_we w:\dut.pos w:\dut.ring_addr w:\dut.ring_wd w:\dut.x_re w:\dut.x_im
+write_verilog gen_line_excisor_bare.v
+
+# Stage 2: re-elaborate the generated module plus the formal top.
+design -reset
+read_verilog -formal -I. fft_engine_stub.v
+read_verilog -formal -I. gen_line_excisor_bare.v
+read_verilog -formal -I. line_excisor_formal.v
+prep -top line_excisor_formal
+flatten
+
+# Cut every product and every memory except the ring to fresh free
+# values each cycle: no property here depends on a product or on the
+# acc/bins/average/mark/window-ROM contents (they only steer marking and
+# the line values), so this is a sound over-approximation. The ring
+# stays: its contents are what the data-integrity property is about.
+cutpoint t:$mul
+cutpoint t:$mem_v2 n:*ring_mem* %d
+memory_map
+opt_clean
+
+[files]
+axi4s_types.vh ../rtl/include/axi4s_types.vh
+fft_engine_stub.v
+line_excisor.v ../rtl/sync/line_excisor.v
+line_excisor_bare.v
+line_excisor_formal.v

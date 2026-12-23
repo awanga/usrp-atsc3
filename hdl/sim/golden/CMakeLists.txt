@@ -49,3 +49,9 @@ target_link_libraries(demapper_gen atsc3_lib)
 
 add_executable(demapper_rom_gen demapper_rom_gen.cc)
 target_link_libraries(demapper_rom_gen atsc3_lib)
+
+add_executable(line_excisor_gen line_excisor_gen.cc)
+target_link_libraries(line_excisor_gen atsc3_lib)
+
+add_executable(line_excisor_window_gen line_excisor_window_gen.cc)
+target_link_libraries(line_excisor_window_gen atsc3_lib)

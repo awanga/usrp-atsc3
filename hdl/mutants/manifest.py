@@ -307,6 +307,51 @@ MUTANTS = [
         replace="out_re = (INVERSE != 0 && NORMALIZE == 2) ?",
         killers=["sim:fft_engine_ifft2k_norm"],
     ),
+    # --- line_excisor ------------------------------------------------------
+    dict(
+        name="line_excisor_single_pass",
+        file="sync/line_excisor.v",
+        find="if (hits != {(AW+1){1'b0}} && pass != MAX_PASSES - 1) begin",
+        replace="if (hits != {(AW+1){1'b0}} && pass != MAX_PASSES - 4) begin",
+        killers=["sim:line_excisor"],
+    ),
+    dict(
+        name="line_excisor_guard_overwrites_marks",
+        file="sync/line_excisor.v",
+        find="                            if (mark_q == 3'd0) begin\n"
+        "                                mark_we <= 1'b1;",
+        replace="                            if (1'b1) begin\n"
+        "                                mark_we <= 1'b1;",
+        killers=["sim:line_excisor"],
+    ),
+    dict(
+        name="line_excisor_no_cap",
+        file="sync/line_excisor.v",
+        find="if (mark_q != 3'd0 && selected < MAX_EXC) begin",
+        replace="if (mark_q != 3'd0) begin",
+        killers=["sim:line_excisor"],
+    ),
+    dict(
+        name="line_excisor_average_unrounded",
+        file="sync/line_excisor.v",
+        find="((power - avg_s + 64'sd8) >>> 4)",
+        replace="((power - avg_s) >>> 4)",
+        killers=["sim:line_excisor"],
+    ),
+    dict(
+        name="line_excisor_hop_every_quarter_frame",
+        file="sync/line_excisor.v",
+        find="if (pos[AW-2:0] == {(AW-1){1'b0}}) begin",
+        replace="if (pos[AW-3:0] == {(AW-2){1'b0}}) begin",
+        killers=["sim:line_excisor", "bmc:line_excisor"],
+    ),
+    dict(
+        name="line_excisor_ring_not_cleared",
+        file="sync/line_excisor.v",
+        find="ring_we   <= 1'b1;  ring_wd <= 32'd0;  ring_addr <= k;",
+        replace="ring_we   <= 1'b0;  ring_wd <= 32'd0;  ring_addr <= k;",
+        killers=["sim:line_excisor", "bmc:line_excisor"],
+    ),
     # --- freq_correction ---------------------------------------------------
     dict(
         name="fc_phase_reset_after_sample",
