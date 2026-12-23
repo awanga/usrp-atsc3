@@ -20,10 +20,13 @@
 #
 # Both modes run under a time limit and report running out of it as
 # UNDECIDED (exit 2), never as a pass and never as a hang:
-#   default   PDR proof, one assertion at a time: each assertion's
+#   default   unbounded proof, one assertion at a time: each assertion's
 #             sequential cone (&cone) is proved on its own, PDR_PARALLEL
-#             (default 4) at once, each within PDR_TIMEOUT seconds
-#             (default 1800). PASS only when every assertion is proved.
+#             (default 4) at once, by k-induction up to IND_FRAMES
+#             (default 8; base case by bmc3) or else PDR within PDR_TIMEOUT
+#             seconds (default 1800). PASS only when every assertion is
+#             proved. (bootstrap_detector's arming-at-holdoff check closes
+#             by 3-induction in a second but not by PDR in 40 minutes.)
 #             Proving them separately is sound (constraints are folded
 #             into every cone) and far cheaper: the joint model of
 #             bootstrap_detector or line_excisor never converged, while
@@ -78,10 +81,24 @@ if [[ "$mode" == prove ]]; then
     while IFS= read -r n; do names+=("$n"); done < <(python3 -c \
         'import json, sys; [print(a[1]) for a in json.load(open(sys.argv[1]))["asserts"]]' \
         "$workdir/model/design_aiger.ywa")
+    # Each cone: k-induction first (ABC's ind is the inductive step only,
+    # so bmc3 over the same IND_FRAMES checks the base case), then PDR.
+    prove_cone() {
+        local i=$1 k=${IND_FRAMES:-8} cone ind base
+        cone="read_aiger $aig; fold; strash; &get; &cone -O $i; &put; scleanup"
+        ind="$(yosys-abc -c "$cone; ind -F $k -T 60" 2>&1)"
+        if grep -q 'Networks are equivalent' <<< "$ind"; then
+            base="$(yosys-abc -c "$cone; bmc3 -F $k" 2>&1)"
+            if grep -q "No output asserted in $k frames" <<< "$base"; then
+                printf '%s\n%s\nProperty proved (k-induction, k <= %s)\n' "$ind" "$base" "$k"
+                return
+            fi
+        fi
+        yosys-abc -c "$cone; pdr -T ${PDR_TIMEOUT:-1800}" 2>&1
+    }
     for i in "${!names[@]}"; do
         while [[ $(jobs -rp | wc -l) -ge ${PDR_PARALLEL:-4} ]]; do wait -n || true; done
-        yosys-abc -c "read_aiger $aig; fold; strash; &get; &cone -O $i; &put; scleanup;
-            pdr -T ${PDR_TIMEOUT:-1800}" >"$workdir/pdr_$i.log" 2>&1 &
+        prove_cone "$i" >"$workdir/pdr_$i.log" 2>&1 &
     done
     wait
     proved=0
