@@ -42,7 +42,7 @@ def prepare(m):
     shutil.copytree(HDL / "rtl", ws / "rtl")
     (ws / "formal").mkdir(parents=True)
     for f in (HDL / "formal").iterdir():
-        if f.is_file() and (f.suffix in (".sby", ".v", ".sh")):
+        if f.is_file() and (f.suffix in (".sby", ".v", ".sh", ".hex")):
             shutil.copy2(f, ws / "formal" / f.name)
     target = ws / "rtl" / m["file"]
     text = target.read_text()

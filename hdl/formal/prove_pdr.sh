@@ -20,9 +20,20 @@
 #
 # Both modes run under a time limit and report running out of it as
 # UNDECIDED (exit 2), never as a pass and never as a hang:
-#   default   PDR proof (PDR_TIMEOUT seconds, default 1800). PDR is a
-#             proof engine; it finds shallow counterexamples quickly but
-#             stalls on deep ones.
+#   default   PDR proof, one assertion at a time: each assertion's
+#             sequential cone (&cone) is proved on its own, PDR_PARALLEL
+#             (default 4) at once, each within PDR_TIMEOUT seconds
+#             (default 1800). PASS only when every assertion is proved.
+#             Proving them separately is sound (constraints are folded
+#             into every cone) and far cheaper: the joint model of
+#             bootstrap_detector or line_excisor never converged, while
+#             most cones prove in seconds. PDR is a proof engine; it finds
+#             shallow counterexamples quickly but stalls on deep ones.
+#   --bounded bounded BMC (bmc3) as the job's own check, for a harness
+#             whose PDR proof does not close: PASS only when all
+#             BMC_FRAMES frames are checked with no assertion failing
+#             (bounded, not a proof); a counterexample is FAIL, and
+#             running out of BMC_TIMEOUT first is UNDECIDED.
 #   --mutant  bounded BMC (bmc3, up to BMC_FRAMES frames, default 600, and
 #             BMC_TIMEOUT seconds, default 1800) for checking that a
 #             deliberately broken RTL *fails*. Use this, not PDR, for
@@ -32,15 +43,15 @@
 #
 # Work directory and log go under FORMAL_BUILD (default hdl/build/formal).
 #
-# Usage: hdl/formal/prove_pdr.sh [--mutant] <job>   (e.g. bootstrap_detector)
+# Usage: hdl/formal/prove_pdr.sh [--bounded|--mutant] <job>   (e.g. bootstrap_detector)
 set -euo pipefail
 
 mode=prove
-if [[ "${1:-}" == "--mutant" ]]; then
-    mode=mutant
-    shift
-fi
-job="${1:?usage: prove_pdr.sh [--mutant] <job>}"
+case "${1:-}" in
+    --mutant) mode=mutant; shift ;;
+    --bounded) mode=bounded; shift ;;
+esac
+job="${1:?usage: prove_pdr.sh [--bounded|--mutant] <job>}"
 cd "$(dirname "${BASH_SOURCE[0]}")"
 build="${FORMAL_BUILD:-../build/formal}"
 mkdir -p "$build"
@@ -48,7 +59,10 @@ workdir="$build/${job}_prove"
 log="$build/$job.prove_pdr.log"
 
 rm -rf "$workdir"
-sby -f -d "$workdir" "$job.sby" prove >"$log" 2>&1 || true
+# sby is only wanted for the AIG: its own `abc pdr` engine run would have
+# no time limit, so `true` stands in for its ABC and the one real,
+# time-limited ABC run is the one below.
+sby -f --abc "$(command -v true)" -d "$workdir" "$job.sby" prove >"$log" 2>&1 || true
 
 if ! grep -q '\] aig: finished (returncode=0)' "$log"; then
     echo "prove_pdr: sby did not produce the AIG model; see $log" >&2
@@ -56,24 +70,65 @@ if ! grep -q '\] aig: finished (returncode=0)' "$log"; then
 fi
 
 aig="$workdir/model/design_aiger.aig"
+# scleanup drops latches outside every assertion's cone and merges
+# constant/equivalent ones (sound; halves bootstrap_detector's model).
 if [[ "$mode" == prove ]]; then
-    abc_cmd="read_aiger $aig; fold; strash; pdr -T ${PDR_TIMEOUT:-1800}"
-else
-    abc_cmd="read_aiger $aig; fold; strash; bmc3 -F ${BMC_FRAMES:-600} -T ${BMC_TIMEOUT:-1800}"
+    # Assertion i is AIG output i; the witness map lists them in order.
+    names=()
+    while IFS= read -r n; do names+=("$n"); done < <(python3 -c \
+        'import json, sys; [print(a[1]) for a in json.load(open(sys.argv[1]))["asserts"]]' \
+        "$workdir/model/design_aiger.ywa")
+    for i in "${!names[@]}"; do
+        while [[ $(jobs -rp | wc -l) -ge ${PDR_PARALLEL:-4} ]]; do wait -n || true; done
+        yosys-abc -c "read_aiger $aig; fold; strash; &get; &cone -O $i; &put; scleanup;
+            pdr -T ${PDR_TIMEOUT:-1800}" >"$workdir/pdr_$i.log" 2>&1 &
+    done
+    wait
+    proved=0
+    failed=()
+    undecided=()
+    for i in "${!names[@]}"; do
+        out="$(sed 's/\x1b\[[0-9;]*m//g' "$workdir/pdr_$i.log")"
+        echo "== assertion $i ${names[$i]}" >> "$log"
+        echo "$out" >> "$log"
+        if grep -q 'Property proved' <<< "$out"; then
+            proved=$((proved + 1))
+        elif grep -q 'asserted in frame' <<< "$out"; then
+            failed+=("${names[$i]}")
+        else
+            undecided+=("${names[$i]}")
+        fi
+    done
+    total=${#names[@]}
+    if [[ ${#failed[@]} -gt 0 ]]; then
+        echo "prove_pdr: $job FAIL: counterexample for ${failed[*]}" >&2
+        echo "full log: $log" >&2
+        exit 1
+    elif [[ ${#undecided[@]} -gt 0 ]]; then
+        echo "prove_pdr: $job UNDECIDED: $proved of $total assertions proved; PDR hit its" \
+             "${PDR_TIMEOUT:-1800}s limit on ${undecided[*]}" >&2
+        echo "full log: $log" >&2
+        exit 2
+    fi
+    echo "prove_pdr: $job PASS (all $total assertions proved, unbounded)"
+    exit 0
 fi
+
+abc_cmd="read_aiger $aig; fold; strash; scleanup; bmc3 -F ${BMC_FRAMES:-600} -T ${BMC_TIMEOUT:-1800}"
 abc_out="$(yosys-abc -c "$abc_cmd" 2>&1)"
 echo "$abc_out" >> "$log"
 
 cex="$(grep -E 'asserted in frame' <<< "$abc_out" || true)"
-if [[ "$mode" == prove ]]; then
-    if grep -q 'Property proved' <<< "$abc_out"; then
-        echo "prove_pdr: $job PASS (all assertions proved, unbounded)"
-    elif [[ -n "$cex" ]]; then
+frames="${BMC_FRAMES:-600}"
+if [[ "$mode" == bounded ]]; then
+    if [[ -n "$cex" ]]; then
         echo "prove_pdr: $job FAIL: $cex" >&2
         echo "full log: $log" >&2
         exit 1
+    elif grep -q "No output asserted in $frames frames" <<< "$abc_out"; then
+        echo "prove_pdr: $job PASS (bounded: no assertion fails within $frames frames)"
     else
-        echo "prove_pdr: $job UNDECIDED: PDR hit its ${PDR_TIMEOUT:-1800}s limit" >&2
+        echo "prove_pdr: $job UNDECIDED: bmc3 hit its ${BMC_TIMEOUT:-1800}s limit before $frames frames" >&2
         echo "full log: $log" >&2
         exit 2
     fi
