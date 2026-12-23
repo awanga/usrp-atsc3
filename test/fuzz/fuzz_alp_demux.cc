@@ -22,9 +22,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         return 0;
     }
 
-    // Create demux with default config (CRC checking enabled)
     atsc3::framing::AlpDemuxConfig config;
-    config.check_crc = false;  // Disable CRC for faster fuzzing
     config.max_datagram_size = 65535;
 
     atsc3::framing::AlpDemux demux(config);

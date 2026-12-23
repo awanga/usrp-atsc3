@@ -50,8 +50,10 @@ protected:
 // Test: ALP demux to ROUTE parser integration
 TEST_F(EndToEndTest, AlpToRouteIntegration) {
     // Register ALP signaling callback to feed ROUTE parser
+    // The callback's data starts with the 5-byte signaling_information_hdr().
     alp_demux_->set_signaling_callback([this](uint8_t /*plp_id*/, const uint8_t* data, size_t len) {
-        route_parser_->process_signaling(data, len);
+        route_parser_->process_signaling(data + framing::kAlpSignalingHeaderBytes,
+                                         len - framing::kAlpSignalingHeaderBytes);
     });
 
     // Create synthetic SLT data wrapped in ALP signaling packet
@@ -89,9 +91,12 @@ TEST_F(EndToEndTest, AlpToRouteIntegration) {
     std::vector<uint8_t> alp_packet;
     uint16_t payload_len = static_cast<uint16_t>(lct_packet.size());
 
-    // ALP header (single-header mode)
-    alp_packet.push_back((0x04 << 5) | ((payload_len >> 7) & 0x0F));
-    alp_packet.push_back((payload_len << 1) & 0xFE);
+    // A/330 Table 5.1 (PC 0, HM 0), then signaling_information_hdr() with a
+    // User Private signaling_type (Table 5.12): A/330 signaling carries
+    // only the LMT and RDT, and a real SLT arrives in LLS over UDP/IP.
+    alp_packet.push_back(static_cast<uint8_t>((0x04 << 5) | ((payload_len >> 8) & 0x07)));
+    alp_packet.push_back(static_cast<uint8_t>(payload_len & 0xFF));
+    alp_packet.insert(alp_packet.end(), {0xF0, 0xFF, 0xFF, 0x00, 0x4F});
     alp_packet.insert(alp_packet.end(), lct_packet.begin(), lct_packet.end());
 
     // Process through ALP demux
@@ -151,14 +156,13 @@ TEST_F(EndToEndTest, AlpIpReassembly) {
     std::vector<uint8_t> alp_packet;
     uint16_t payload_len = static_cast<uint16_t>(ip_payload.size());
 
-    // ALP header: type=0 (IPv4), PC=0
-    alp_packet.push_back((0x00 << 5) | ((payload_len >> 7) & 0x0F));
-    alp_packet.push_back((payload_len << 1) & 0xFE);
+    // A/330 Table 5.1: packet_type 000 (IPv4), PC 0, HM 0, 11-bit length
+    alp_packet.push_back(static_cast<uint8_t>((0x00 << 5) | ((payload_len >> 8) & 0x07)));
+    alp_packet.push_back(static_cast<uint8_t>(payload_len & 0xFF));
     alp_packet.insert(alp_packet.end(), ip_payload.begin(), ip_payload.end());
 
     // Process
     framing::AlpDemuxConfig config;
-    config.check_crc = false;
     framing::AlpDemux demux(config);
 
     demux.set_ip_callback(
@@ -175,7 +179,6 @@ TEST_F(EndToEndTest, MultiPlpDemux) {
     std::vector<std::pair<uint8_t, std::vector<uint8_t>>> received;
 
     framing::AlpDemuxConfig config;
-    config.check_crc = false;
     framing::AlpDemux demux(config);
 
     demux.set_ip_callback([&](uint8_t plp_id, const uint8_t* data, size_t len) {
@@ -189,8 +192,8 @@ TEST_F(EndToEndTest, MultiPlpDemux) {
 
         std::vector<uint8_t> alp_packet;
         uint16_t payload_len = static_cast<uint16_t>(payload.size());
-        alp_packet.push_back((0x00 << 5) | ((payload_len >> 7) & 0x0F));
-        alp_packet.push_back((payload_len << 1) & 0xFE);
+        alp_packet.push_back(static_cast<uint8_t>((payload_len >> 8) & 0x07));
+        alp_packet.push_back(static_cast<uint8_t>(payload_len & 0xFF));
         alp_packet.insert(alp_packet.end(), payload.begin(), payload.end());
 
         demux.process(plp, alp_packet.data(), alp_packet.size());
@@ -269,7 +272,6 @@ TEST_F(EndToEndTest, RouteSlTParsing) {
 // Test: Statistics accumulation
 TEST_F(EndToEndTest, StatisticsAccumulation) {
     framing::AlpDemuxConfig config;
-    config.check_crc = false;
     framing::AlpDemux demux(config);
 
     demux.set_ip_callback([](uint8_t, const uint8_t*, size_t) {});
@@ -283,8 +285,12 @@ TEST_F(EndToEndTest, StatisticsAccumulation) {
 
         // Alternate between IPv4 and signaling
         uint8_t type = (i % 2 == 0) ? 0x00 : 0x04;
-        alp_packet.push_back((type << 5) | ((payload_len >> 7) & 0x0F));
-        alp_packet.push_back((payload_len << 1) & 0xFE);
+        alp_packet.push_back(static_cast<uint8_t>((type << 5) | ((payload_len >> 8) & 0x07)));
+        alp_packet.push_back(static_cast<uint8_t>(payload_len & 0xFF));
+        if (type == 0x04) {
+            // signaling_information_hdr(), Table 5.11 (LMT values, Table 7.1)
+            alp_packet.insert(alp_packet.end(), {0x01, 0xFF, 0xFF, 0x00, 0x0F});
+        }
         alp_packet.insert(alp_packet.end(), payload.begin(), payload.end());
 
         demux.process(0, alp_packet.data(), alp_packet.size());
@@ -303,8 +309,10 @@ TEST_F(EndToEndTest, StatisticsAccumulation) {
 // Test: Full signaling flow from ALP through service discovery
 TEST_F(EndToEndTest, FullSignalingFlow) {
     // Set up the complete chain
+    // The callback's data starts with the 5-byte signaling_information_hdr().
     alp_demux_->set_signaling_callback([this](uint8_t /*plp_id*/, const uint8_t* data, size_t len) {
-        route_parser_->process_signaling(data, len);
+        route_parser_->process_signaling(data + framing::kAlpSignalingHeaderBytes,
+                                         len - framing::kAlpSignalingHeaderBytes);
     });
 
     // Track service updates
@@ -337,8 +345,9 @@ TEST_F(EndToEndTest, FullSignalingFlow) {
 
     std::vector<uint8_t> alp_packet;
     uint16_t len = static_cast<uint16_t>(lct_packet.size());
-    alp_packet.push_back((0x04 << 5) | ((len >> 7) & 0x0F));
-    alp_packet.push_back((len << 1) & 0xFE);
+    alp_packet.push_back(static_cast<uint8_t>((0x04 << 5) | ((len >> 8) & 0x07)));
+    alp_packet.push_back(static_cast<uint8_t>(len & 0xFF));
+    alp_packet.insert(alp_packet.end(), {0xF0, 0xFF, 0xFF, 0x00, 0x4F});  // as above
     alp_packet.insert(alp_packet.end(), lct_packet.begin(), lct_packet.end());
 
     alp_demux_->process(0, alp_packet.data(), alp_packet.size());
