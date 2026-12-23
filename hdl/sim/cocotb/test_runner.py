@@ -25,8 +25,11 @@ RTL = pathlib.Path(os.environ.get("HDL_RTL_DIR", HDL_ROOT / "rtl"))
 SIM_BUILD = pathlib.Path(os.environ.get("HDL_SIM_BUILD", HDL_ROOT / "build" / "sim"))
 SIMULATORS = ["verilator", "icarus"]
 
-# toplevel -> (sources relative to RTL, extra include dirs relative to RTL,
-#              parameters); the testbench is test_<toplevel>.py
+# name -> (sources relative to RTL, extra include dirs relative to RTL,
+#          parameters[, variant]); the top module and testbench are <name>
+# and test_<name>.py unless the optional variant dict names a "toplevel"
+# and "test_module", for a second parameterization of one module; its
+# "env" is passed to the testbench.
 BLOCKS = {
     "axi4s_skid_buffer": (["common/axi4s_skid_buffer.v"], [], {"DATA_WIDTH": 8}),
     "udiv_seq": (["common/udiv_seq.v"], [], {"WIDTH": 16, "CNT_WIDTH": 5}),
@@ -47,6 +50,40 @@ BLOCKS = {
         ["ofdm/fft_engine.v"],
         [],
         {"TWIDDLE_HEX": f'"{RTL / "ofdm" / "fft_twiddles.hex"}"'},
+    ),
+    "fft_engine_ifft2k_norm": (
+        ["ofdm/fft_engine.v"],
+        [],
+        {
+            "TWIDDLE_HEX": f'"{RTL / "ofdm" / "fft_twiddles_2k.hex"}"',
+            "MIN_LOG2": 11,
+            "MAX_LOG2": 11,
+            "INVERSE": 1,
+            "NORMALIZE": 1,
+            "DC_CENTER": 0,
+        },
+        {
+            "toplevel": "fft_engine",
+            "test_module": "test_fft_engine_2k",
+            "env": {"FFT_NORMALIZE": "1"},
+        },
+    ),
+    "fft_engine_ifft2k_raw": (
+        ["ofdm/fft_engine.v"],
+        [],
+        {
+            "TWIDDLE_HEX": f'"{RTL / "ofdm" / "fft_twiddles_2k.hex"}"',
+            "MIN_LOG2": 11,
+            "MAX_LOG2": 11,
+            "INVERSE": 1,
+            "NORMALIZE": 0,
+            "DC_CENTER": 0,
+        },
+        {
+            "toplevel": "fft_engine",
+            "test_module": "test_fft_engine_2k",
+            "env": {"FFT_NORMALIZE": "0"},
+        },
     ),
     "freq_correction": (
         ["sync/freq_correction.v", "common/cordic.v"],
@@ -129,8 +166,8 @@ def _check_results(results_xml):
     assert ran, f"{results_xml}: no cocotb tests ran"
 
 
-def _run(sim, toplevel, sources, includes, parameters, test_module):
-    build_dir = SIM_BUILD / sim / toplevel
+def _run(sim, name, toplevel, sources, includes, parameters, test_module, env=None):
+    build_dir = SIM_BUILD / sim / name
     runner = get_runner(sim)
     runner.build(
         verilog_sources=sources,
@@ -146,6 +183,7 @@ def _run(sim, toplevel, sources, includes, parameters, test_module):
         hdl_toplevel=toplevel,
         test_module=test_module,
         build_dir=build_dir,
+        extra_env=env or {},
     )
     _check_results(results)
 
@@ -153,14 +191,17 @@ def _run(sim, toplevel, sources, includes, parameters, test_module):
 @pytest.mark.parametrize("sim", SIMULATORS)
 @pytest.mark.parametrize("block", list(BLOCKS))
 def test_block(block, sim):
-    sources, includes, parameters = BLOCKS[block]
+    sources, includes, parameters, *variant = BLOCKS[block]
+    variant = variant[0] if variant else {}
     _run(
         sim,
         block,
+        variant.get("toplevel", block),
         [RTL / s for s in sources],
         [RTL / d for d in includes],
         parameters,
-        f"test_{block}",
+        variant.get("test_module", f"test_{block}"),
+        variant.get("env"),
     )
 
 
@@ -171,6 +212,7 @@ def test_integration(bench, sim):
     tb_dir = HDL_ROOT / "sim" / "cocotb" / "tb"
     _run(
         sim,
+        bench,
         bench,
         [tb_dir / f"{bench}.v", *(RTL / s for s in sources)],
         [RTL / "sync"],

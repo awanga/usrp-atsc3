@@ -48,14 +48,15 @@ def unpack32(word):
     return _to_signed((word >> 16) & 0xFFFF, 16), _to_signed(word & 0xFFFF, 16)
 
 
-def run_golden(fft_size, samples):
+def run_golden(fft_size, samples, flags=""):
+    """flags: fft_engine_gen's optional "<inverse> <normalize> <dc_centered>"."""
     if not FFT_ENGINE_GEN.exists():
         raise FileNotFoundError(
             f"{FFT_ENGINE_GEN} not found -- build it first: "
             "cmake --build build-fxp --target fft_engine_gen "
             "(requires -DATSC3_FIXED_POINT=ON -DATSC3_ENABLE_HDL_STUBS=ON)"
         )
-    lines = [f"C {fft_size}"] + [f"{re} {im}" for re, im in samples]
+    lines = [f"C {fft_size} {flags}".strip()] + [f"{re} {im}" for re, im in samples]
     proc = subprocess.run(
         [str(FFT_ENGINE_GEN)],
         input="\n".join(lines) + "\n",
@@ -142,11 +143,12 @@ async def run_stream(
     backpressure=False,
     cfg_size=None,
     expect_invalid=0,
+    flags="",
 ):
     """Back-to-back transforms through one reset; rnd adds input gaps."""
     expected = []
     for samples in transforms:
-        out = run_golden(fft_size, samples)
+        out = run_golden(fft_size, samples, flags)
         assert len(out) == fft_size
         expected += [(re, im, k == fft_size - 1) for k, (re, im) in enumerate(out)]
 

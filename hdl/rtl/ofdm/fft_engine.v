@@ -4,20 +4,18 @@
 // fft_engine.v — Memory-based in-place radix-2 DIT FFT
 //
 // Bit-exact port of lib/ofdm/fft_engine.cc's ATSC3_FIXED_POINT
-// (FixedPointFftEngine) path: forward transform only. The register map
-// (config/hdl_register_map.json:fft_engine) ties DIRECTION to
-// "const"/kForward and excludes normalize_inverse entirely -- "Receiver
-// is forward-FFT-only in RTL scope; inverse direction is a C++-only
-// capability not ported (no transmit path in this receiver)" -- so this
-// RTL hardcodes the forward-direction twiddle sign and the C++'s
-// unconditional (non-normalizing) output path; there is no cfg_direction
-// port. FFT_SIZE is one of {8192, 16384, 32768}: bootstrap correlation
-// is always 4K OFDM and uses its own correlator (bootstrap_detector.v),
-// never this engine.
+// (FixedPointFftEngine) path. Direction, inverse normalization and output
+// order are fixed per instance by parameters, never configured at run
+// time: the register map (config/hdl_register_map.json:fft_engine) ties
+// the OFDM FFT's DIRECTION to "const"/kForward, so the defaults are the
+// receiver's forward, non-normalizing, DC-centred 8K/16K/32K transform
+// and there is no cfg_direction port. line_excisor.v instantiates the
+// engine twice as a natural-order 2K inverse transform (one normalizing,
+// one not) for its LineExcisor analysis and resynthesis.
 //
 // Algorithm (mirrors process()/cooley_tukey_dit() exactly):
 //   1. Load: each of FFT_SIZE input samples is written directly to its
-//      bit-reversed address in a single 32768-entry, complex-int32
+//      bit-reversed address in a single 2^MAX_LOG2-entry, complex-int32
 //      ("WideSample") working RAM -- the same widen-once/saturate-once-
 //      at-the-boundary policy as the C++ (butterflies accumulate
 //      growth across up to 15 stages without per-stage saturation).
@@ -35,7 +33,8 @@
 //      the I/O boundary, exactly like the C++'s non-normalizing output
 //      path.
 //
-// Shared 16384-entry twiddle ROM: rather than one
+// Shared 2^(MAX_LOG2-1)-entry twiddle ROM (shown for the default
+// MAX_LOG2 = 15; the same algebra holds for any MAX_LOG2): rather than one
 // table per FFT_SIZE, a single table sized for the largest size (32768,
 // needing FFT_SIZE/2 = 16384 unique twiddle values) serves every size.
 // For a stage numbered the same way regardless of FFT_SIZE (m = 2^stage,
@@ -55,7 +54,7 @@
 // harness checks every load address against an independently written
 // reversal).
 //
-// RAM: one 32768-entry, 64-bit-wide (complex int32) true dual-port
+// RAM: one 2^MAX_LOG2-entry, 64-bit-wide (complex int32) true dual-port
 // block, both ports usable for either a read or a write each cycle --
 // a real (if large) on-chip memory resource, not a modeling shortcut.
 // Each butterfly costs 3 cycles (address both operands; multiply-
@@ -87,33 +86,57 @@
 module fft_engine #(
     // $readmemh image of the twiddle ROM (see below). Tools resolve a
     // relative name against their working directory, so the sim, synth
-    // and formal scripts pass an absolute path.
-    parameter TWIDDLE_HEX = "fft_twiddles.hex"
+    // and formal scripts pass an absolute path. It must hold the
+    // 2^(MAX_LOG2-1) forward twiddles of a 2^MAX_LOG2-point transform.
+    parameter TWIDDLE_HEX = "fft_twiddles.hex",
+    // Supported sizes 2^MIN_LOG2 .. 2^MAX_LOG2; the RAM and ROM are sized
+    // for the largest, and an unsupported cfg_fft_size falls back to the
+    // smallest.
+    parameter MIN_LOG2    = 13,
+    parameter MAX_LOG2    = 15,
+    // Inverse transform (conjugated twiddles), FftDirection::kInverse.
+    parameter INVERSE     = 0,
+    // Inverse only: the normalize_inverse output path (>> log2 N, then
+    // saturate) instead of saturating the raw result.
+    parameter NORMALIZE   = 0,
+    // Output order: DC-centred (FftConfig::dc_centered) or natural.
+    parameter DC_CENTER   = 1
 ) (
     input  wire         clk,
     input  wire         rst,  // synchronous, active-high
 
-    input  wire [17:0]  cfg_fft_size,  // literal sample count: 8192/16384/32768
+    input  wire [17:0]  cfg_fft_size,  // literal sample count, 2^MIN_LOG2..2^MAX_LOG2
     output reg           cfg_fft_size_invalid,
 
     `AXI4S_SLAVE(s_axis, `ATSC3_SAMPLE_WIDTH),
     `AXI4S_MASTER(m_axis, `ATSC3_SAMPLE_WIDTH)
 );
 
-    localparam ADDR_WIDTH = 15;  // log2(32768)
-    localparam MAX_N      = 32768;
+    localparam ADDR_WIDTH = MAX_LOG2;
+    localparam MAX_N      = 1 << MAX_LOG2;
+    localparam NUM_TW     = MAX_N / 2;
 
     //--------------------------------------------------------------------
     // Config validation / clamping / latching (see header)
     //--------------------------------------------------------------------
 
-    wire fft_size_valid_now = (cfg_fft_size == `ATSC3_FFT_8K) ||
-                              (cfg_fft_size == `ATSC3_FFT_16K) ||
-                              (cfg_fft_size == `ATSC3_FFT_32K);
-    localparam [ADDR_WIDTH:0] DEFAULT_FFT_SIZE = `ATSC3_FFT_8K;
+    // cfg_fft_size is valid when it is 2^L for some supported L.
+    reg       fft_size_valid_now;
+    reg [3:0] cfg_log2;
+    integer   li;
+    always @(*) begin
+        fft_size_valid_now = 1'b0;
+        cfg_log2           = MIN_LOG2[3:0];
+        for (li = MIN_LOG2; li <= MAX_LOG2; li = li + 1) begin
+            if (cfg_fft_size == (18'd1 << li)) begin
+                fft_size_valid_now = 1'b1;
+                cfg_log2           = li[3:0];
+            end
+        end
+    end
 
-    reg [ADDR_WIDTH:0] fft_size_r;  // 8192/16384/32768, needs 16 bits (up to 32768)
-    reg [3:0]           log2_n_r;    // 13, 14, or 15
+    reg [ADDR_WIDTH:0] fft_size_r;  // up to 2^MAX_LOG2, so ADDR_WIDTH + 1 bits
+    reg [3:0]          log2_n_r;    // MIN_LOG2..MAX_LOG2
 
     //--------------------------------------------------------------------
     // Twiddle ROM: 16384 entries of {cos, -sin} in Q1.15 (forward
@@ -123,7 +146,7 @@ module fft_engine #(
     // the load: no proved property depends on ROM values.
     //--------------------------------------------------------------------
 
-    reg [31:0] twiddle_rom [0:16383];
+    reg [31:0] twiddle_rom [0:NUM_TW-1];
 `ifndef FORMAL_SKIP_ROM_INIT
     initial $readmemh(TWIDDLE_HEX, twiddle_rom);
 `endif
@@ -164,35 +187,40 @@ module fft_engine #(
     //--------------------------------------------------------------------
 
     reg  [ADDR_WIDTH-1:0] sample_cnt;   // load/unload counter, 0..fft_size_r-1
-    wire [ADDR_WIDTH-1:0] bitrev_full = {sample_cnt[0], sample_cnt[1], sample_cnt[2],
-                                         sample_cnt[3], sample_cnt[4], sample_cnt[5],
-                                         sample_cnt[6], sample_cnt[7], sample_cnt[8],
-                                         sample_cnt[9], sample_cnt[10], sample_cnt[11],
-                                         sample_cnt[12], sample_cnt[13], sample_cnt[14]};
-    wire [ADDR_WIDTH-1:0] bitrev_addr  = bitrev_full >> (ADDR_WIDTH[3:0] - log2_n_r);
+    reg  [ADDR_WIDTH-1:0] bitrev_full;  // all ADDR_WIDTH bits of sample_cnt reversed
+    integer               bi;
+    always @(*) begin
+        for (bi = 0; bi < ADDR_WIDTH; bi = bi + 1)
+            bitrev_full[bi] = sample_cnt[ADDR_WIDTH-1-bi];
+    end
+    localparam [3:0] ADDR_WIDTH_4 = ADDR_WIDTH[3:0];
+    wire [ADDR_WIDTH-1:0] bitrev_addr  = bitrev_full >> (ADDR_WIDTH_4 - log2_n_r);
+
+    localparam [ADDR_WIDTH-2:0] ONE_BF = 1;
+    localparam [ADDR_WIDTH-1:0] ONE_AD = 1;
 
     reg  [3:0]             stage;       // 1..log2_n_r
-    reg  [ADDR_WIDTH-2:0]  bfly_idx;    // 0..(fft_size_r/2 - 1), 14 bits
+    reg  [ADDR_WIDTH-2:0]  bfly_idx;    // 0..(fft_size_r/2 - 1)
     wire [3:0]             stage_m1 = stage - 4'd1;  // stage - 1
-    wire [ADDR_WIDTH-2:0]  bfly_mask = (14'd1 << stage_m1) - 14'd1;
+    wire [ADDR_WIDTH-2:0]  bfly_mask = (ONE_BF << stage_m1) - ONE_BF;
     wire [ADDR_WIDTH-2:0]  j_idx     = bfly_idx & bfly_mask;
     wire [ADDR_WIDTH-1:0]  group_idx = {1'b0, bfly_idx} >> stage_m1;
     wire [ADDR_WIDTH-1:0]  k_idx     = group_idx << stage;
     wire [ADDR_WIDTH-1:0]  idx_even  = k_idx + {1'b0, j_idx};
-    wire [ADDR_WIDTH-1:0]  idx_odd   = idx_even + (15'd1 << stage_m1);
-    // Always fits in 14 bits (proven in the header comment: max value
-    // 2^14 - 2^(15-stage) <= 16383), so a 14-bit context for the shift
-    // (matching j_idx's own width, no extra padding bit) is lossless.
-    wire [13:0]            tw_addr   = j_idx << (4'd15 - stage);
+    wire [ADDR_WIDTH-1:0]  idx_odd   = idx_even + (ONE_AD << stage_m1);
+    // Always fits in ADDR_WIDTH-1 bits (see the header comment: max value
+    // 2^(ADDR_WIDTH-1) - 2^(ADDR_WIDTH-stage)), so a context of j_idx's
+    // own width for the shift is lossless.
+    wire [ADDR_WIDTH-2:0]  tw_addr   = j_idx << (ADDR_WIDTH_4 - stage);
 
-    // fft_size_r/2 - 1: fft_size_r >> 1 is 16384 for the largest
-    // fft_size_r (32768), one bit wider than last_bfly_idx's 14 bits,
-    // but subtracting 1 always brings the *result* back into 14 bits
-    // (16383) -- including in that one case, where the intermediate
-    // 16384 - 1 and a 14-bit-truncated-then-wrapped 0 - 1 land on the
-    // same value (16384 = 0 mod 2^14), so the explicit low-14-bits slice
-    // below is exact, not just a convenient truncation.
-    wire [ADDR_WIDTH-1:0] half_minus_1_wide = fft_size_r[ADDR_WIDTH:1] - 15'd1;
+    // fft_size_r/2 - 1: fft_size_r >> 1 is 2^(ADDR_WIDTH-1) for the
+    // largest fft_size_r, one bit wider than last_bfly_idx, but
+    // subtracting 1 always brings the *result* back into ADDR_WIDTH-1
+    // bits -- including in that one case, where the intermediate
+    // 2^(ADDR_WIDTH-1) - 1 and a truncated-then-wrapped 0 - 1 land on the
+    // same value, so the explicit low-bits slice below is exact, not
+    // just a convenient truncation.
+    wire [ADDR_WIDTH-1:0] half_minus_1_wide = fft_size_r[ADDR_WIDTH:1] - ONE_AD;
     wire [ADDR_WIDTH-2:0] last_bfly_idx = half_minus_1_wide[ADDR_WIDTH-2:0];
 
     //--------------------------------------------------------------------
@@ -202,7 +230,10 @@ module fft_engine #(
 
     wire        [31:0] tw_word = twiddle_rom[tw_addr];
     wire signed [15:0] tw_re   = tw_word[31:16];
-    wire signed [15:0] tw_im   = tw_word[15:0];
+    // The ROM holds forward twiddles; float_to_q15() truncates toward zero
+    // and clamps symmetrically, so the inverse table (compute_twiddles()
+    // with sign +1) is exactly their conjugate.
+    wire signed [15:0] tw_im   = (INVERSE != 0) ? -$signed(tw_word[15:0]) : $signed(tw_word[15:0]);
 
     // Same int64 headroom as the C++: odd can be ~2^31, twiddle ~2^15.
     wire signed [63:0] t_re_wide = ($signed(tw_re) * ram_rdata_b_re) -
@@ -230,7 +261,8 @@ module fft_engine #(
     wire signed [31:0] new_odd_im  = even_im - t_im;
 
     //--------------------------------------------------------------------
-    // Output saturation (no inverse-normalize path -- forward only)
+    // Output: saturate the raw result, or for a normalized inverse shift
+    // right by log2 N first (the C++'s int32 >> shift)
     //--------------------------------------------------------------------
 
     function signed [15:0] saturate_i16;
@@ -244,6 +276,11 @@ module fft_engine #(
                 saturate_i16 = v[15:0];
         end
     endfunction
+
+    wire signed [31:0] out_re = (INVERSE != 0 && NORMALIZE != 0) ? (ram_rdata_a_re >>> log2_n_r)
+                                                       : ram_rdata_a_re;
+    wire signed [31:0] out_im = (INVERSE != 0 && NORMALIZE != 0) ? (ram_rdata_a_im >>> log2_n_r)
+                                                       : ram_rdata_a_im;
 
     //--------------------------------------------------------------------
     // Control FSM
@@ -264,19 +301,8 @@ module fft_engine #(
     always @(posedge clk) begin
         if (rst) begin
             cfg_fft_size_invalid <= !fft_size_valid_now;
-            // cfg_fft_size is 18 bits (matching cp_removal.v's port
-            // convention) but every valid value (8192/16384/32768) fits
-            // in fft_size_r's 16 bits; fft_size_valid_now already
-            // guarantees the dropped top 2 bits are 0 whenever this
-            // slice is actually selected.
-            fft_size_r            <= fft_size_valid_now ? cfg_fft_size[ADDR_WIDTH:0] : DEFAULT_FFT_SIZE;
-            if (cfg_fft_size == `ATSC3_FFT_16K) begin
-                log2_n_r <= 4'd14;
-            end else if (cfg_fft_size == `ATSC3_FFT_32K) begin
-                log2_n_r <= 4'd15;
-            end else begin
-                log2_n_r <= 4'd13;  // 8K, and the invalid-config fallback
-            end
+            fft_size_r            <= {{ADDR_WIDTH{1'b0}}, 1'b1} << cfg_log2;
+            log2_n_r              <= cfg_log2;  // MIN_LOG2 when invalid
 
             state      <= ST_IDLE;
             sample_cnt <= {ADDR_WIDTH{1'b0}};
@@ -365,7 +391,10 @@ module fft_engine #(
                 ST_UNLOAD_ADDR: begin
                     // DC-centred: flip the half-size bit (fft_size_r is
                     // one-hot, so fft_size_r >> 1 is that bit).
-                    ram_addr_a <= sample_cnt ^ fft_size_r[ADDR_WIDTH:1];
+                    if (DC_CENTER != 0)
+                        ram_addr_a <= sample_cnt ^ fft_size_r[ADDR_WIDTH:1];
+                    else
+                        ram_addr_a <= sample_cnt;
                     state      <= ST_UNLOAD_WAIT;
                 end
 
@@ -375,9 +404,9 @@ module fft_engine #(
 
                 ST_UNLOAD_EMIT: begin
                     if (!m_axis_tvalid || m_axis_tready) begin
-                        x_re          <= saturate_i16(ram_rdata_a_re);
-                        x_im          <= saturate_i16(ram_rdata_a_im);
-                        m_axis_tdata  <= {saturate_i16(ram_rdata_a_re), saturate_i16(ram_rdata_a_im)};
+                        x_re          <= saturate_i16(out_re);
+                        x_im          <= saturate_i16(out_im);
+                        m_axis_tdata  <= {saturate_i16(out_re), saturate_i16(out_im)};
                         m_axis_tvalid <= 1'b1;
                         m_axis_tlast  <= (sample_cnt == fft_size_r[ADDR_WIDTH-1:0] - 1'b1);
 
@@ -404,7 +433,7 @@ module fft_engine #(
     // Unused by design: s_axis_tlast has no input framing to honor (see
     // header); x_re/x_im are latched for waveform-debug visibility only,
     // m_axis_tdata is driven directly from the saturate function.
-    wire unused_ok = &{1'b0, s_axis_tlast, x_re, x_im, half_minus_1_wide[14],
+    wire unused_ok = &{1'b0, s_axis_tlast, x_re, x_im, half_minus_1_wide[ADDR_WIDTH-1],
                        t_re_shifted[63:32], t_im_shifted[63:32], 1'b0};
 
 endmodule

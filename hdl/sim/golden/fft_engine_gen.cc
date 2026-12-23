@@ -6,8 +6,7 @@
 // Links the real atsc3_lib (lib/ofdm/fft_engine.h/.cc, built with
 // ATSC3_FIXED_POINT=ON) so cocotb's bit-exact comparison is always
 // against the actual golden model (FixedPointFftEngine's Cooley-Tukey
-// radix-2 DIT), never a Python reimplementation. Forward direction only
-// -- see fft_engine.v's header on why the RTL has no direction input.
+// radix-2 DIT), never a Python reimplementation.
 //
 // Unlike the streaming golden CLIs (bootstrap_gen, cp_removal_gen,
 // timing_recovery_gen), FftEngine::process() takes one whole FFT_SIZE
@@ -17,12 +16,14 @@
 // output lines in return.
 //
 // Input (stdin):
-//   C <fft_size>                -- first line; fft_size in {8192,16384,32768}
+//   C <fft_size> [<inverse> <normalize> <dc_centered>]
+//                               -- first line; fft_size in {2048,8192,16384,32768};
+//                                  the flags (0/1) default to 0 0 1, the
+//                                  receive chain's forward DC-centred FFT
 //   <re> <im>                   -- exactly fft_size lines
 //
 // Output (stdout):
-//   <re> <im>                   -- exactly fft_size lines, DC-centred bin
-//                                  order (FftConfig::dc_centered)
+//   <re> <im>                   -- exactly fft_size lines
 //
 // Usage: fft_engine_gen < stimulus.txt > results.txt
 
@@ -49,13 +50,21 @@ int main() {
     std::istringstream cfg_in(line);
     char tag = 0;
     size_t fft_size = 0;
+    int inverse = 0, normalize = 0, dc_centered = 1;
     if (!(cfg_in >> tag >> fft_size) || tag != 'C') {
         std::cerr << "fft_engine_gen: bad config line: " << line << '\n';
+        return 1;
+    }
+    if (cfg_in >> inverse && !(cfg_in >> normalize >> dc_centered)) {
+        std::cerr << "fft_engine_gen: give all three flags or none: " << line << '\n';
         return 1;
     }
 
     FftConfig config;
     switch (fft_size) {
+        case 2048:
+            config.size = FftSize::k2K;
+            break;
         case 8192:
             config.size = FftSize::k8K;
             break;
@@ -69,8 +78,9 @@ int main() {
             std::cerr << "fft_engine_gen: unsupported fft_size " << fft_size << '\n';
             return 1;
     }
-    config.direction = FftDirection::kForward;
-    config.dc_centered = true;  // fft_engine.v feeds the carrier-indexed blocks
+    config.direction = inverse ? FftDirection::kInverse : FftDirection::kForward;
+    config.normalize_inverse = normalize != 0;
+    config.dc_centered = dc_centered != 0;
 
     auto fft = FftEngine::create(config);
     if (!fft) {

@@ -275,17 +275,15 @@ MUTANTS = [
     dict(
         name="fft_unload_skips_settle",
         file="ofdm/fft_engine.v",
-        find="                    ram_addr_a <= sample_cnt ^ fft_size_r[ADDR_WIDTH:1];\n"
-        "                    state      <= ST_UNLOAD_WAIT;",
-        replace="                    ram_addr_a <= sample_cnt ^ fft_size_r[ADDR_WIDTH:1];\n"
-        "                    state      <= ST_UNLOAD_EMIT;",
+        find="                    state      <= ST_UNLOAD_WAIT;",
+        replace="                    state      <= ST_UNLOAD_EMIT;",
         killers=["sim:fft_engine"],
     ),
     dict(
         name="fft_bitrev_shift_short",
         file="ofdm/fft_engine.v",
-        find="bitrev_full >> (ADDR_WIDTH[3:0] - log2_n_r);",
-        replace="bitrev_full >> (ADDR_WIDTH[3:0] - log2_n_r - 4'd1);",
+        find="bitrev_full >> (ADDR_WIDTH_4 - log2_n_r);",
+        replace="bitrev_full >> (ADDR_WIDTH_4 - log2_n_r - 4'd1);",
         killers=["sim:fft_engine", "formal:fft_engine"],
     ),
     dict(
@@ -294,6 +292,20 @@ MUTANTS = [
         find="m_axis_tlast  <= (sample_cnt == fft_size_r[ADDR_WIDTH-1:0] - 1'b1);",
         replace="m_axis_tlast  <= 1'b0;",
         killers=["sim:fft_engine"],
+    ),
+    dict(
+        name="fft_inverse_twiddles_unconjugated",
+        file="ofdm/fft_engine.v",
+        find="tw_im   = (INVERSE != 0) ? -$signed(tw_word[15:0])",
+        replace="tw_im   = (INVERSE == 2) ? -$signed(tw_word[15:0])",
+        killers=["sim:fft_engine_ifft2k_norm", "sim:fft_engine_ifft2k_raw"],
+    ),
+    dict(
+        name="fft_normalize_ignored",
+        file="ofdm/fft_engine.v",
+        find="out_re = (INVERSE != 0 && NORMALIZE != 0) ?",
+        replace="out_re = (INVERSE != 0 && NORMALIZE == 2) ?",
+        killers=["sim:fft_engine_ifft2k_norm"],
     ),
     # --- freq_correction ---------------------------------------------------
     dict(
