@@ -31,7 +31,7 @@
 // reset, and latched.
 //
 // Config is validated/defaulted and LATCHED while rst is high, the same
-// pattern as bootstrap_detector.v's cfg_averaging_window/win_n: the C++
+// pattern as line_excisor.v's cfg_threshold_q4: the C++
 // only ever changes fft_size/guard_interval via its constructor or
 // reconfigure() (which resets buffer_idx_), never mid-symbol, so there is
 // no golden-model behavior to match for a live config change anyway.
