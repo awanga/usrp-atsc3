@@ -1376,3 +1376,29 @@ below holds the same bit-exact bar against its C++ reference.
   packets at end of input and ignored alp_resync. ch33 PLP 16 carries one
   144-byte IPv4/UDP packet (172.18.129.20 -> 239.66.80.84:6062); the rest
   of PLP 16 on both captures is padding.
+
+## 2026-12-23 — bootstrap front-end RTL
+
+- `bootstrap_detector.v` re-ported from the retired Schmidl-Cox model to
+  the A/321 CAB detector, bit-exact against the fxp golden model (terms
+  are dropped whole until their oldest tap exists; there is no RAM
+  clear). NCO ROM from `bootstrap_nco_gen`.
+- `line_excisor.v` (LineExcisor, bit-exact): two `fft_engine` 2K inverse
+  instances; `fft_engine.v` takes size range, direction, normalization
+  and output order as parameters (defaults unchanged).
+- `bootstrap_frontend_tb`: excisor -> detector under CW, bit-exact vs the
+  golden chain; the raw detector misses or mis-estimates the CFO.
+- Formal: joint ABC PDR never converged on either harness. `prove_pdr.sh`
+  now proves each assertion's cone alone (k-induction, then PDR); the
+  integrity checks needed explicit RAM-slot invariants, conjoined and
+  stated unconditionally. Free-timing stubs for the dividers, CORDIC and
+  FFTs; one data bit per rail. Both harnesses PASS unbounded (~3 min).
+  Deep bmc3/yices BMC could not reach a detection in 40 min.
+- Mutants: 8 fft, 6 bootstrap (sim; one also BMC), 6 line_excisor (sim;
+  two also BMC), all killed. Bench fixes: leaked collectors across two
+  scenarios in one test; a truncated start must lie in (-WIN_C, 0).
+- Lint: Icarus loses the AXI4-S macros' token pasting in modules loaded
+  via `-y` (`lint.sh` IV_DEPS). `git update-index --chmod` re-reads the
+  worktree file: stage executable blobs with `--cacheinfo 100755,...`.
+- Register map v0.5.0 drafted (not applied): bootstrap_detector THRESHOLD
+  only (reset 655), line_excisor THRESHOLD_Q4 at 0x7000.

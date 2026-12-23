@@ -90,6 +90,13 @@ Generated RTL data:
 - `hdl/rtl/ofdm/fft_twiddles.hex`: `build-fxp/hdl/sim/golden/fft_twiddle_gen > hdl/rtl/ofdm/fft_twiddles.hex`
   (loaded with `$readmemh`; tools get its absolute path through the
   `TWIDDLE_HEX` parameter).
+- `hdl/rtl/ofdm/fft_twiddles_2k.hex`: `build-fxp/hdl/sim/golden/fft_twiddle_gen 2048 > hdl/rtl/ofdm/fft_twiddles_2k.hex`
+  (the 2K table for `line_excisor.v`'s inverse FFTs; every 16th entry of
+  the 32K table).
+- `hdl/rtl/sync/bootstrap_nco.hex`: `build-fxp/hdl/sim/golden/bootstrap_nco_gen > hdl/rtl/sync/bootstrap_nco.hex`
+  (through `NCO_HEX`).
+- `hdl/rtl/sync/line_excisor_window.hex`: `build-fxp/hdl/sim/golden/line_excisor_window_gen > hdl/rtl/sync/line_excisor_window.hex`
+  (the Hann window, through `WINDOW_HEX`).
 - `hdl/rtl/ofdm/pilot_cp_positions.hex`: `build-fxp/hdl/sim/golden/pilot_cp_rom_gen > hdl/rtl/ofdm/pilot_cp_positions.hex`
   (same `$readmemh` scheme, through the `CP_ROM_HEX` parameter; it holds
   the 192-entry CP32 table of A/322 Table D.1.1, padded with FFFF).

@@ -44,16 +44,16 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   (a475805; PDF in docs/refs, untracked); GR alp_demux drains and resyncs
   (b6621f4): ch33's one IPv4 packet passes e2e. Unit 795/797 + ALP.
 - RTL done through 9.9 plus `cp_removal.v`; frame_sync/frame_correlator
-  RTL deleted (6aedd94, register map v0.3.0). Stale against the golden
-  model (bench fails visibly): `bootstrap_detector.v`.
+  RTL deleted (6aedd94, register map v0.3.0). Bootstrap front end
+  re-ported 2026-12-23: CAB `bootstrap_detector.v`, `line_excisor.v`, 2K
+  inverse `fft_engine.v`, `bootstrap_frontend_tb`; formal per-cone PDR.
 
 ## Next
 
-1. README/compliance.md ALP edits await approval.
-2. `ctest -L hw` on a TVRX + UHD 3.15 host (see Open).
-3. Then re-port bootstrap RTL (with `LineExcisor`), 9.10 de-interleavers,
-   9.11 LDPC, 9.12 BCH, 9.13 L1 + config sequencer, 9.14 ALP, 9.15
-   AXI4-Lite, 9.16 end-to-end, 9.17 throughput. Test bed: `hdl/docs/hg_xcku5p_testbed.md`.
+1. `ctest -L hw` on a TVRX + UHD 3.15 host (see Open).
+2. Register map v0.5.0 (bootstrap_detector, line_excisor) awaits approval.
+3. Then 9.10 de-interleavers, 9.11 LDPC, 9.12 BCH, 9.13 L1 + config sequencer,
+   9.14 ALP, 9.15 AXI4-Lite, 9.16 end-to-end, 9.17 throughput (`hg_xcku5p_testbed.md`).
 
 ## Open
 
@@ -81,16 +81,16 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   proof is shrunk (6 carriers, 4-bit divider, always-ready handshake);
   3+ pilot lists, stalls and the flags are simulation-only. Formal
   harnesses other than pilot_extractor not re-timed with yices.
-- Throughput (9.17): freq_correction 18 cycles/sample, FFT ~192.5k
+- Throughput (9.17): bootstrap_detector ~150 and line_excisor ~60-150
+  cycles/sample; freq_correction 18 cycles/sample, FFT ~192.5k
   cycles per 8K symbol vs a ~16 cycles/sample budget at 100 MHz;
   `ofdm_frontend_tb` `realtime_budget_8k` is an expected failure.
 - CI runs no HDL: `ci.yml` is ubuntu-22.04 (older Verilator/Yosys) and
   SymbiYosys 0.68 is a source install here. Needs an ubuntu-24.04 job
   (or the CI container) pinned to `hdl/docs/toolchain.md` versions.
-- Before merging this branch: no `reuse lint` run yet (not installed).
-- N210 offline here (captures run on another host); hardware tests skip.
+- No `reuse lint` run yet (not installed); N210 offline here, hw tests skip.
 - Register map `angle_tbd`: adopt CORDIC's Q1.15 turns-over-pi format.
-- Plan 0-8: branch protection (manual); LDPC min-sum vectorization partial;
+  Plan 0-8: branch protection (manual); LDPC min-sum vectorization partial;
   real-capture playback never run. ML multipath milestone not started.
 - Dependency licenses (copyleft *): GNU Radio* GPL-3.0, UHD* GPL-3.0,
   FFTW3* GPL-2.0+ (optional), FFmpeg* LGPL-2.1+, GStreamer* LGPL-2.1+,

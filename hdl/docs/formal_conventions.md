@@ -189,14 +189,40 @@ not finish a depth-2 BMC there. Two measures, both used by
   fresh free value each cycle. Sound for control/protocol properties (if a
   property holds for arbitrary products it holds for the real ones);
   don't use it for a property that depends on a product's value.
-- **ABC PDR** (`abc pdr`, bit-level, unbounded) instead of k-induction.
-  With the multipliers cut, it proved the bootstrap detector's properties
-  in under a second. Run it through `hdl/formal/prove_pdr.sh <job>`, not
-  `sby` directly: SBY 0.68's ABC result parser expects an `asserts` key in
-  the witness map that Yosys 0.33's `write_aiger` doesn't emit, so `sby`
-  crashes (`KeyError: 'asserts'`) after PDR finishes. The script still
-  uses the `.sby` file to build the model, and checks that stage
-  succeeded before running PDR itself.
+- **ABC PDR** (`abc pdr`, bit-level, unbounded) instead of k-induction,
+  **one assertion at a time**. Run it through `hdl/formal/prove_pdr.sh
+  <job>`, not `sby` directly: SBY 0.68's ABC result parser expects an
+  `asserts` key in the witness map that Yosys 0.33's `write_aiger` doesn't
+  emit, so `sby` crashes (`KeyError: 'asserts'`). The script uses the
+  `.sby` file only to build the AIG, then proves each assertion's
+  sequential cone (`&cone`) separately, by k-induction first (ABC's `ind`
+  is the inductive step only, so `bmc3` over the same depth checks the
+  base case) and PDR if that does not close: the joint models of the CAB
+  `bootstrap_detector` and `line_excisor` never converged in 30 minutes,
+  while every single cone proves in under three minutes (the detector's
+  arming check closes by 3-induction in a second; PDR ran out of 40
+  minutes on it).
+
+Two consequences for writing harnesses proved this way:
+
+- **No assertion is a lemma for another.** Each cone has only its own
+  assertion as PDR's inductive hypothesis, so a data-integrity check
+  that needs an invariant (where a RAM slot's sample sits, what the read
+  pipeline holds) must carry it: assert `invariant && (!event ||
+  check)`.
+- **State it unconditionally.** An assertion inside `if (event)` gives PDR
+  its invariant only in the states where the event holds, which is not
+  inductive; `ram_ok && (!taps_loaded || tap_ok)` closed where the
+  conditional form ran out of time.
+
+Further shrinks used by both harnesses: sub-blocks proved on their own
+(`udiv_seq`, `cordic`, `fft_engine`) are replaced by stubs that keep the
+handshake contract but choose results and timing freely, a superset of
+the real behaviour (`*_stubs.v`, `fft_engine_stub.v`); the RAM data
+checked against the ghost is one bit per rail, since every bit shares
+the address and write enable; and the RAM under the invariant is mapped
+to registers in stage 1 (`memory_map` on that memory only) so its words
+can be exposed.
 
 Neither ABC PDR nor `smtbmc` gives a practical `cover` task on these
 models, so non-vacuity has to come from **RTL mutants** instead, which

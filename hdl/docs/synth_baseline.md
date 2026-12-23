@@ -16,9 +16,10 @@ RTL change and update this table; a large jump is a regression to explain.
 | cordic | 4,245 | 1 | 196 |
 | polyphase_fir | 5,361 | 1 | 8,192 |
 | freq_correction | 11,084 | 1 | 196 |
-| fft_engine | 16,850 | 3 | 2,621,440 |
+| fft_engine | 16,703 | 3 | 2,621,440 |
 | timing_recovery | 17,725 | 2 | 12,288 |
-| bootstrap_detector | 42,446 | 3 | 98,500 |
+| bootstrap_detector | 32,062 | 3 | 196,804 |
+| line_excisor | 46,247 | 12 | 634,880 |
 | linear_interp | 4,548 | 0 | 0 |
 | h_average | 8,195 | 1 | 1,048,576 |
 | complex_divider | 12,411 | 0 | 0 |
@@ -27,7 +28,9 @@ RTL change and update this table; a large jump is a regression to explain.
 | constellation_demapper | 30,382 | 4 | 47,664 |
 
 The four channel-estimator rows, the equalizer and the demapper rows were measured on 2026-11-15 with the same
-flow.
+flow. `bootstrap_detector` (re-ported to the A/321 CAB detector), `line_excisor` (new; its
+two 2K inverse `fft_engine` instances included) and `fft_engine` (generalised; same default
+configuration) were re-measured on 2026-12-23.
 
 Formal wall-clock: every job except `pilot_extractor` closes inside the
 default 900 s limit of `run_formal.sh`; `pilot_extractor` (yices) needs
