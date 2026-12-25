@@ -24,9 +24,12 @@
 #             sequential cone (&cone) is proved on its own, PDR_PARALLEL
 #             (default 4) at once, by k-induction up to IND_FRAMES
 #             (default 8; base case by bmc3) or else PDR within PDR_TIMEOUT
-#             seconds (default 1800). PASS only when every assertion is
-#             proved. (bootstrap_detector's arming-at-holdoff check closes
-#             by 3-induction in a second but not by PDR in 40 minutes.)
+#             seconds (default 1800); a cone left with no latches (its
+#             output a function of inputs only) is a SAT check instead,
+#             since ind and pdr reject a combinational network. PASS only
+#             when every assertion is proved. (bootstrap_detector's
+#             arming-at-holdoff check closes by 3-induction in a second but
+#             not by PDR in 40 minutes.)
 #             Proving them separately is sound (constraints are folded
 #             into every cone) and far cheaper: the joint model of
 #             bootstrap_detector or line_excisor never converged, while
@@ -84,8 +87,22 @@ if [[ "$mode" == prove ]]; then
     # Each cone: k-induction first (ABC's ind is the inductive step only,
     # so bmc3 over the same IND_FRAMES checks the base case), then PDR.
     prove_cone() {
-        local i=$1 k=${IND_FRAMES:-8} cone ind base
+        local i=$1 k=${IND_FRAMES:-8} cone ind base stats sat
         cone="read_aiger $aig; fold; strash; &get; &cone -O $i; &put; scleanup"
+        # A cone with no latches left (an output tied off) is a plain SAT
+        # question; ind and pdr refuse a combinational network.
+        stats="$(yosys-abc -c "$cone; print_stats" 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+        if grep -qE 'lat = +0 ' <<< "$stats"; then
+            sat="$(yosys-abc -c "$cone; sat" 2>&1)"
+            if grep -q 'UNSATISFIABLE' <<< "$sat"; then
+                printf '%s\nProperty proved (combinational cone)\n' "$sat"
+            elif grep -q 'SATISFIABLE' <<< "$sat"; then
+                printf '%s\nOutput %s asserted in frame 0 (combinational cone)\n' "$sat" "$i"
+            else
+                printf '%s\n' "$sat"  # no verdict: counted UNDECIDED below
+            fi
+            return
+        fi
         ind="$(yosys-abc -c "$cone; ind -F $k -T 60" 2>&1)"
         if grep -q 'Networks are equivalent' <<< "$ind"; then
             base="$(yosys-abc -c "$cone; bmc3 -F $k" 2>&1)"
@@ -122,8 +139,9 @@ if [[ "$mode" == prove ]]; then
         echo "full log: $log" >&2
         exit 1
     elif [[ ${#undecided[@]} -gt 0 ]]; then
-        echo "prove_pdr: $job UNDECIDED: $proved of $total assertions proved; PDR hit its" \
-             "${PDR_TIMEOUT:-1800}s limit on ${undecided[*]}" >&2
+        echo "prove_pdr: $job UNDECIDED: $proved of $total assertions proved; no result" \
+             "within PDR's ${PDR_TIMEOUT:-1800}s limit (or a solver error, see the log) on" \
+             "${undecided[*]}" >&2
         echo "full log: $log" >&2
         exit 2
     fi
