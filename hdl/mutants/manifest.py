@@ -755,4 +755,56 @@ MUTANTS = [
         replace="out_last  <= (q == ncells - 16'd2);",
         killers=["sim:cell_deinterleaver", "formal:cell_deinterleaver"],
     ),
+    # --- cti_deinterleaver -------------------------------------------------
+    dict(
+        name="cti_line_pointer_never_wraps",
+        file="ofdm/cti_deinterleaver.v",
+        find="<= (pos_inc == len) ? {RW{1'b0}} : pos_inc;",
+        replace="<= pos_inc;",
+        killers=["sim:time_deinterleaver", "bmc:cti_deinterleaver"],
+    ),
+    dict(
+        name="cti_line_base_step_short",
+        file="ofdm/cti_deinterleaver.v",
+        find="base       <= base + {{(MEM_AW-RW){1'b0}}, len};",
+        replace="base       <= base + {{(MEM_AW-RW){1'b0}}, len} - 1'b1;",
+        killers=["sim:time_deinterleaver", "bmc:cti_deinterleaver"],
+    ),
+    dict(
+        name="cti_restart_ignores_target_row",
+        file="ofdm/cti_deinterleaver.v",
+        find="                        commutator <= target;",
+        replace="                        commutator <= {RW{1'b0}};",
+        killers=["sim:time_deinterleaver", "bmc:cti_deinterleaver"],
+    ),
+    # --- time_deinterleaver ------------------------------------------------
+    dict(
+        name="tdi_cti_resync_ignored",
+        file="ofdm/time_deinterleaver.v",
+        find="if (started && cti_commutator == div_rem[RW-1:0]) begin\n"
+        "                        state <= S_RUN;",
+        replace="if (started) begin\n" "                        state <= S_RUN;",
+        killers=["sim:time_deinterleaver"],
+    ),
+    dict(
+        name="tdi_negative_c_accepted",
+        file="ofdm/time_deinterleaver.v",
+        find="                    if (c_signed[23]) begin",
+        replace="                    if (1'b0) begin",
+        killers=["sim:time_deinterleaver"],
+    ),
+    dict(
+        name="tdi_virtual_cells_kept",
+        file="ofdm/time_deinterleaver.v",
+        find="wire tbi_real = (tc >= vcols);",
+        replace="wire tbi_real = 1'b1;",
+        killers=["sim:time_deinterleaver"],
+    ),
+    dict(
+        name="tdi_capacity_limit_doubled",
+        file="ofdm/time_deinterleaver.v",
+        find="if (mul_acc > MAX_TI_CELLS_W) begin",
+        replace="if (mul_acc > MAX_TI_CELLS_W + MAX_TI_CELLS_W) begin",
+        killers=["sim:time_deinterleaver"],
+    ),
 ]

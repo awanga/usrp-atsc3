@@ -62,5 +62,8 @@ target_link_libraries(line_excisor_window_gen atsc3_lib)
 add_executable(freq_deinterleaver_gen freq_deinterleaver_gen.cc)
 target_link_libraries(freq_deinterleaver_gen atsc3_lib)
 
+add_executable(time_deinterleaver_gen time_deinterleaver_gen.cc)
+target_link_libraries(time_deinterleaver_gen atsc3_lib)
+
 add_executable(cell_deinterleaver_gen cell_deinterleaver_gen.cc)
 target_link_libraries(cell_deinterleaver_gen atsc3_lib)

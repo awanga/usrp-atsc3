@@ -42,6 +42,8 @@ declare -A SOURCES=(
     [h_average]="channel/h_average.v"
     [freq_deinterleaver]="ofdm/freq_deinterleaver.v"
     [cell_deinterleaver]="ofdm/cell_deinterleaver.v"
+    [cti_deinterleaver]="ofdm/cti_deinterleaver.v"
+    [time_deinterleaver]="ofdm/time_deinterleaver.v ofdm/cti_deinterleaver.v ofdm/cell_deinterleaver.v"
     [channel_estimator]="channel/channel_estimator.v channel/linear_interp.v channel/h_average.v common/udiv_seq.v"
 )
 # Extra Yosys commands run after reading the sources, per top.
@@ -55,7 +57,7 @@ declare -A SETUP=(
 TOPS=(axi4s_skid_buffer udiv_seq cordic bootstrap_detector line_excisor polyphase_fir
     timing_recovery cp_removal fft_engine freq_correction pilot_extractor
     complex_divider linear_interp h_average channel_estimator equalizer constellation_demapper
-    freq_deinterleaver cell_deinterleaver)
+    freq_deinterleaver cell_deinterleaver cti_deinterleaver time_deinterleaver)
 [[ $# -gt 0 ]] && TOPS=("$@")
 
 pass=0

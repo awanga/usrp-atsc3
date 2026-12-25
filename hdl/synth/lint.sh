@@ -40,6 +40,7 @@ done
 # and passed to iverilog as a source instead. Verilator needs no list.
 declare -A IV_DEPS=(
     [sync/line_excisor.v]="ofdm/fft_engine.v"
+    [ofdm/time_deinterleaver.v]="ofdm/cti_deinterleaver.v ofdm/cell_deinterleaver.v"
 )
 
 shopt -s globstar nullglob

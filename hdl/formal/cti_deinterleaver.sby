@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 Alfred Wanga
+#
+# Run via prove_pdr.sh, not sby directly (see that script's header):
+#   hdl/formal/prove_pdr.sh cti_deinterleaver
+#
+# Proved with ABC's PDR (bit-level, unbounded): at 4 rows the line RAM and
+# the pointer RAM are a few dozen bits, mapped to registers so the ghost's
+# cell can be followed through them. There is no cover task (PDR gives
+# none); non-vacuity is by RTL mutants (see cti_deinterleaver_formal.v).
+
+[tasks]
+prove
+
+[options]
+mode prove
+
+[engines]
+abc pdr
+
+[script]
+read_verilog -formal -I. cti_deinterleaver.v
+read_verilog -formal -I. cti_deinterleaver_bare.v
+hierarchy -top cti_deinterleaver_bare
+proc
+flatten
+memory -nomap
+memory_map
+opt_clean
+expose -dff w:\dut.state w:\dut.base w:\dut.rows w:\dut.target
+write_verilog gen_cti_deinterleaver_bare.v
+
+design -reset
+read_verilog -formal -I. gen_cti_deinterleaver_bare.v
+read_verilog -formal -I. cti_deinterleaver_formal.v
+prep -top cti_deinterleaver_formal
+flatten
+opt_clean
+
+[files]
+axi4s_types.vh ../rtl/include/axi4s_types.vh
+cti_deinterleaver.v ../rtl/ofdm/cti_deinterleaver.v
+cti_deinterleaver_bare.v
+cti_deinterleaver_formal.v
