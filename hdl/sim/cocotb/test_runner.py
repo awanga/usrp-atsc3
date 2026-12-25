@@ -119,6 +119,7 @@ BLOCKS = {
         {},
     ),
     "freq_deinterleaver": (["ofdm/freq_deinterleaver.v"], [], {}),
+    "cell_deinterleaver": (["ofdm/cell_deinterleaver.v"], [], {}),
     "constellation_demapper": (
         ["ofdm/constellation_demapper.v"],
         [],

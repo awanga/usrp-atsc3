@@ -733,4 +733,26 @@ MUTANTS = [
         replace="m_axis_tlast  <= (p == num_cells - 16'd2);",
         killers=["sim:freq_deinterleaver", "formal:freq_deinterleaver"],
     ),
+    # --- cell_deinterleaver ------------------------------------------------
+    dict(
+        name="cdi_shift_not_reset_on_tuser",
+        file="ofdm/cell_deinterleaver.v",
+        find="                        if (s_axis_tuser) begin",
+        replace="                        if (1'b0) begin",
+        killers=["sim:cell_deinterleaver"],
+    ),
+    dict(
+        name="cdi_modulo_off_by_one",
+        file="ofdm/cell_deinterleaver.v",
+        find="wire [15:0] addr     = (sum >= ncells) ? sum - ncells : sum;",
+        replace="wire [15:0] addr     = (sum > ncells) ? sum - ncells : sum;",
+        killers=["sim:cell_deinterleaver", "formal:cell_deinterleaver"],
+    ),
+    dict(
+        name="cdi_tlast_one_early",
+        file="ofdm/cell_deinterleaver.v",
+        find="out_last  <= last_q;",
+        replace="out_last  <= (q == ncells - 16'd2);",
+        killers=["sim:cell_deinterleaver", "formal:cell_deinterleaver"],
+    ),
 ]

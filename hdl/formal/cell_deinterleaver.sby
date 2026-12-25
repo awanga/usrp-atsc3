@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 Alfred Wanga
+#
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+cover: mode cover
+depth 20
+
+[engines]
+smtbmc z3
+
+[script]
+# Stage 1: flatten the plain wrapper and expose the internal registers the
+# white-box checks need (see cordic.sby for why this replaces `bind`).
+read_verilog -formal -I. cell_deinterleaver.v
+read_verilog -formal -I. cell_deinterleaver_bare.v
+hierarchy -top cell_deinterleaver_bare
+proc
+flatten
+expose -dff w:\dut.state w:\dut.ncells w:\dut.q w:\dut.h w:\dut.h_ok w:\dut.rd_addr w:\dut.shift w:\dut.bypass w:\dut.k
+write_verilog gen_cell_deinterleaver_bare.v
+
+# Stage 2: re-elaborate the generated module plus the formal top.
+design -reset
+read_verilog -formal -I. gen_cell_deinterleaver_bare.v
+read_verilog -formal -I. cell_deinterleaver_formal.v
+prep -top cell_deinterleaver_formal
+
+# No property depends on the cell RAM's contents (the payload is never
+# inspected, and the permutation is checked in sim against the lib), so
+# cutting it to free values is a sound over-approximation.
+cutpoint t:$mem_v2
+opt_clean
+
+[files]
+axi4s_types.vh ../rtl/include/axi4s_types.vh
+cell_deinterleaver.v ../rtl/ofdm/cell_deinterleaver.v
+cell_deinterleaver_bare.v
+cell_deinterleaver_formal.v
