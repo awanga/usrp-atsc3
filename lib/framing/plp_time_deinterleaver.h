@@ -227,7 +227,11 @@ void PlpTimeDeinterleaver<T>::take_ti(const T& c, Sink& sink) {
         return;  // past the interleaving frame
     }
     const size_t blocks = ofdm::hti_fec_blocks_in_ti_block(if_blocks_, ti_count_, ti_block_);
-    ti_in_[ti_fill_] = c;
+    // A TI Block of more than N_FEC_TI_MAX FEC Blocks does not fit: its
+    // cells are counted, not stored, and it ends the frame below.
+    if (blocks <= hti_config_.fec_blocks_ti_max) {
+        ti_in_[ti_fill_] = c;
+    }
     if (++ti_fill_ < blocks * config_.block_cells) {
         return;
     }

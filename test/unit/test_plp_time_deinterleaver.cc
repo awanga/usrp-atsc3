@@ -298,6 +298,33 @@ TEST(PlpTimeDeinterleaverTest, HtiSplitsTheInterleavingFrameSmallerFirst) {
     }
 }
 
+// Signalling more FEC Blocks than L1D_plp_HTI_num_fec_blocks_max allows:
+// with 5 FEC Blocks in 2 TI Blocks and N_FEC_TI_MAX = ceil(3 / 2) = 2, the
+// second TI Block (3 FEC Blocks) cannot be de-interleaved. Its cells are
+// taken and dropped, ending the frame; the first TI Block still comes out.
+TEST(PlpTimeDeinterleaverTest, HtiDropsATiBlockLargerThanTheMaximum) {
+    constexpr size_t kCells = 64;
+    Tdi d = make(false, true, kCells);
+    L1DetailPlp p;
+    p.ti_mode = 2;
+    p.hti_num_ti_blocks = 1;
+    p.hti_num_fec_blocks_max = 2;
+    p.hti_num_fec_blocks = {4};
+    std::vector<int64_t> stream(2 * kCells);
+    for (size_t i = 0; i < stream.size(); i++) {
+        stream[i] = static_cast<int64_t>(i);  // TI Block 0: 2 columns, none virtual
+    }
+    stream = spec_tbi(stream, kCells, 2, 2);
+    stream.insert(stream.end(), 3 * kCells + 10, -9);  // TI Block 1, then past the frame
+    Out out;
+    d.begin(p);
+    push_all(d, stream, 0, stream.size(), &out);
+    ASSERT_EQ(out.cells.size(), 2 * kCells);
+    for (size_t k = 0; k < out.cells.size(); k++) {
+        ASSERT_EQ(out.cells[k], static_cast<int64_t>(k));
+    }
+}
+
 }  // namespace
 }  // namespace framing
 }  // namespace atsc3
