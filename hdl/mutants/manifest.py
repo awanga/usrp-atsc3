@@ -711,4 +711,26 @@ MUTANTS = [
         replace="localparam [15:0] QPSK_Q15 = 16'd23171;",
         killers=["sim:constellation_demapper"],
     ),
+    # --- freq_deinterleaver ------------------------------------------------
+    dict(
+        name="fdi_odd_8k_uses_even_wiring",
+        file="ofdm/freq_deinterleaver.v",
+        find="default: r_wired = odd ? wire_8k_odd(rp[11:0]) : wire_8k_even(rp[11:0]);",
+        replace="default: r_wired = wire_8k_even(rp[11:0]);",
+        killers=["sim:freq_deinterleaver"],
+    ),
+    dict(
+        name="fdi_address_check_inclusive",
+        file="ofdm/freq_deinterleaver.v",
+        find="wire        cand_ok  = {1'b0, cand} < num_cells;",
+        replace="wire        cand_ok  = {1'b0, cand} <= num_cells;",
+        killers=["sim:freq_deinterleaver", "formal:freq_deinterleaver"],
+    ),
+    dict(
+        name="fdi_tlast_one_early",
+        file="ofdm/freq_deinterleaver.v",
+        find="m_axis_tlast  <= last_in;",
+        replace="m_axis_tlast  <= (p == num_cells - 16'd2);",
+        killers=["sim:freq_deinterleaver", "formal:freq_deinterleaver"],
+    ),
 ]
