@@ -24,14 +24,9 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
 ## Status
 
 - Branch rebased onto `develop` 2026-10-29; needs one onto 9729ee4 (v1.0.1).
-- Spec gaps before 9.10 (2026-11-16/17, HISTORY.md), committed one per
-  gap: BCH, bit/frequency/CTI/HTI/cell de-interleavers, BBP, L1-Basic/
-  L1-Detail, A/321 bootstrap, bootstrap-driven FrameSync, Table 8.9/9.13
-  guard intervals (lib, Atsc3Config, `cp_removal.v`, register map
-  v0.2.0), rational resampler, DC-centred carrier mapping (A/322 8.3),
-  pilot boosting +-1/A (lib and RTL, register map v0.4.0), preamble
-  layout + demodulator, QPSK labels (Table C.1.1, lib and RTL); docs
-  7af7544. Replay on the 2026-12-13 ch25/ch33 captures: every bootstrap
+- Spec gaps before 9.10 fixed 2026-11-16/17, one commit per gap (list
+  in HISTORY.md; register maps v0.2.0, v0.4.0; docs 7af7544).
+  Replay on the 2026-12-13 ch25/ch33 captures: every bootstrap
   detected, decoded, framed; `e2e_offline_test.py` runs the GR block (c6caaa0).
   `LineExcisor` before bootstrap detect/decode (70d2dcf), marks
   lines on an averaged spectrum (5f77e4e); TVRX gain (d7ba6b0) and RSSI
@@ -47,12 +42,14 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   RTL deleted (6aedd94, register map v0.3.0). Bootstrap front end
   re-ported 2026-12-23: CAB `bootstrap_detector.v`, `line_excisor.v`, 2K
   inverse `fft_engine.v`, `bootstrap_frontend_tb`; formal per-cone PDR;
-  register map v0.5.0.
+  register map v0.5.0. 9.10 done 2026-12-25: `freq_`, `cell_`, `cti_`,
+  `time_deinterleaver.v` (CTI, HTI, FEC Block alignment; lib extracted as
+  `PlpTimeDeinterleaver`, 3a841be), `deinterleaver_chain_tb` (HISTORY.md).
 
 ## Next
 
 1. `ctest -L hw` on a TVRX + UHD 3.15 host (see Open).
-2. Then 9.10 de-interleavers, 9.11 LDPC, 9.12 BCH, 9.13 L1 + config sequencer,
+2. Then 9.11 LDPC (and the 6.2 bit de-interleaver), 9.12 BCH, 9.13 L1 + config sequencer,
    9.14 ALP, 9.15 AXI4-Lite, 9.16 end-to-end, 9.17 throughput (`hg_xcku5p_testbed.md`).
 
 ## Open
@@ -64,9 +61,8 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   Frame; register map `c_source` cites removed `l1_decoder.h` (approval).
 - ch25 PLP0 (LDM core, QPSK 9/15) is below threshold (core SINR ~2.2
   dB); ch33 PLP0/1 (64/256-QAM 11/15) far below: only PLP 16 decodes.
-- The ch25/ch33 captures (62b348e) were recorded on a TVRX2 under
-  UHD 4.8 (`core:hw`), not the TVRX / UHD 3.15 target: `ctest -L hw`
-  there would test TVRX2 gain ranges, not the TVRX fix (d7ba6b0).
+- ch25/ch33 captures (62b348e) are TVRX2 + UHD 4.8 (`core:hw`), not TVRX +
+  UHD 3.15: `ctest -L hw` there tests TVRX2 gains, not the fix d7ba6b0.
 - ALP: no ROHC (A/330 6) or LMT/RDT parsing (7). route_parser takes the
   SLT from ALP signaling; A/331 sends it in LLS over UDP 224.0.23.60:4937.
   `atsc3_rx.grc` never run live; StreamReceiver has no unit test.
@@ -76,11 +72,15 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   NOISE_VARIANCE / MIN_CHANNEL_MAGNITUDE as Q1.15 (changing it needs
   approval; decide at the control-plane block, 9.15).
 - No production block selects the active window from the FFT bins or
-  buffers them for the estimate (bench uses a behavioural buffer): 9.16.
-- linear_interp formal needs ~21 min (yices) and a 4000 s limit; its
-  proof is shrunk (6 carriers, 4-bit divider, always-ready handshake);
-  3+ pilot lists, stalls and the flags are simulation-only. Formal
-  harnesses other than pilot_extractor not re-timed with yices.
+  buffers them for the estimate (bench uses a behavioural buffer), nor
+  extracts PLP cells between the de-interleavers (bench gate): 9.16.
+- De-interleaver RAM at full depth (CTI 1024 rows x 64 bits 33.5 Mbit, HTI
+  8.4 Mbit) is beyond N210 block RAM: target decision. Register map
+  de-interleaver entries predate the RTL (ROMs, DEPTH): approval needed,
+  as for whether map versions need a `release/` branch (asked, open).
+- linear_interp formal: ~21 min (yices), 4000 s limit, shrunk proof (6
+  carriers, 4-bit divider, always-ready); 3+ pilot lists, stalls, flags
+  sim-only. Only pilot_extractor re-timed with yices.
 - Throughput (9.17): bootstrap_detector ~150 and line_excisor ~60-150
   cycles/sample; freq_correction 18 cycles/sample, FFT ~192.5k
   cycles per 8K symbol vs a ~16 cycles/sample budget at 100 MHz;

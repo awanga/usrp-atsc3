@@ -1405,3 +1405,38 @@ below holds the same bit-exact bar against its C++ reference.
 - Register map v0.5.0 applied after approval (same day): bootstrap_detector
   THRESHOLD at 0x00 (0.02, 655), SAMPLE_RATE_HZ/AVERAGING_WINDOW dropped;
   line_excisor THRESHOLD_Q4 at 0x7000 (the free region, out of chain order).
+
+## 2026-12-25 — De-interleaver RTL (plan 9.10)
+
+- lib: PlpDecoder's time de-interleaving extracted as
+  `PlpTimeDeinterleaver` (3a841be; the sink gets a block-start flag so a
+  block cut short by a CTI restart is dropped; C < 0 skips the Subframe).
+  The RTL bench's golden CLI crashed on HTI signalling of more FEC Blocks
+  than N_FEC_TI_MAX allows: the TI Block was stored before its size was
+  checked (e5258b5, ASan-confirmed regression test).
+- RTL: `freq_deinterleaver.v` (7.3 address generators, all three sizes,
+  G seeks k = l / 2), `cell_deinterleaver.v` (7.1.5.2, invalid Ncells
+  bypasses), `cti_deinterleaver.v` (7.1.4, one RAM of all delay lines,
+  restart at a row), `time_deinterleaver.v` (CTI with 9.3 FEC Block
+  alignment and resync, no-TI alignment, intra-Subframe HTI TBI with the
+  Cell de-interleaver; RTL capacity flag). Config latched at reset; the
+  per-Subframe L1-Detail fields come on a begin handshake. Golden CLIs
+  `freq_`, `cell_`, `time_deinterleaver_gen`; unit benches pass on
+  Verilator and Icarus (bit-exact; time bench also against a spec CTI/TBI
+  transmitter model). `deinterleaver_chain_tb`: freq -> time over two
+  Subframes, a tb gate standing in for PLP extraction; both sims pass.
+- Formal: `cti_deinterleaver` ghost-cell integrity at 4 rows, 17/17
+  proved unbounded (prove_pdr.sh, which now decides latch-free cones by
+  SAT: ABC ind/pdr reject them as combinational). freq and cell: framing,
+  beat counts, address bounds, P(0) = 0, latching by smtbmc k-induction
+  (two CTIs closed with ghost-counter and registered-TLAST invariants);
+  Nr and Nd are fixed by the sizes, so the permutations are sim-only.
+- Mutants: 13 (3 freq, 3 cell, 3 CTI, 4 top), each killed by its bench
+  and, where listed, formal (four of the five freq/cell formal kills are
+  induction-only: whole blocks are beyond BMC depth) or CTI bmc3. Found on the way: an
+  equivalent CTI mutant (the restart base ternary was dead logic, now
+  removed) and three mutants Verilator -Wall rejected (width, unused
+  parameter), remade.
+- Synth: CTI at 1024 rows x 64-bit cells needs 33.5 Mbit of RAM, the top
+  44 Mbit: not on-chip on the N210 (open). Register map entries for these
+  blocks predate the RTL; not changed (approval).
