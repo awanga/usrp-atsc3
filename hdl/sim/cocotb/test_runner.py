@@ -147,6 +147,15 @@ BLOCKS = {
 # Integration benches: top module hdl/sim/cocotb/tb/<bench>.v, testbench
 # test_<bench>.py -> (RTL sources relative to RTL, parameters)
 INTEGRATION = {
+    "deinterleaver_chain_tb": (
+        [
+            "ofdm/freq_deinterleaver.v",
+            "ofdm/time_deinterleaver.v",
+            "ofdm/cti_deinterleaver.v",
+            "ofdm/cell_deinterleaver.v",
+        ],
+        {},
+    ),
     "bootstrap_frontend_tb": (
         [
             "sync/line_excisor.v",
