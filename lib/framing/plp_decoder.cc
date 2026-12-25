@@ -127,11 +127,15 @@ PlpDecoder::PlpDecoder(const PlpDecoderConfig& config)
     lc.code_rate = config_.code_rate;
     lc.short_codeword = config_.short_codeword;
     ldpc_ = std::make_unique<fec::LdpcDecoder>(lc);
-    if (config_.cti) {
-        cti_.configure(config_.cti_rows);
+    PlpTimeDeinterleaverConfig tc;
+    tc.block_cells = block_cells_;
+    tc.cti = config_.cti;
+    tc.cti_rows = config_.cti_rows;
+    tc.hti = config_.hti;
+    if (!ti_.configure(tc)) {
+        throw std::invalid_argument("PlpDecoder: both CTI and HTI");
     }
     chunk_in_.resize(kChunk);
-    chunk_out_.resize(kChunk);
     block_.resize(block_cells_);
     block_weights_.resize(block_cells_);
     llr_.resize(n);
@@ -142,74 +146,13 @@ PlpDecoder::PlpDecoder(const PlpDecoderConfig& config)
 
 PlpDecoder::~PlpDecoder() = default;
 
-void PlpDecoder::start(const L1DetailPlp& l1) {
-    started_ = true;
-    out_index_ = 0;
-    block_fill_ = 0;
-    if (config_.cti) {
-        const uint64_t rows = config_.cti_rows;
-        cti_.configure(config_.cti_rows);
-        cti_.set_commutator(l1.cti_start_row);
-        // 9.3: F = C + Nrows ((start_row + C) mod Nrows), so C = F mod Nrows
-        // + Nrows j with (start_row + C) mod Nrows fixed by F mod Nrows.
-        const uint64_t f = l1.cti_fec_block_start;
-        const uint64_t c = f - rows * ((l1.cti_start_row + f) % rows);
-        block_start_ = c + cti_.delay();
-    } else {
-        block_start_ = l1.fec_block_start;
-    }
-}
-
 void PlpDecoder::begin(const L1DetailPlp& l1) {
-    if (config_.hti) {
-        // Each Subframe holds whole interleaving frames: nothing carries over.
-        started_ = false;
-        skip_ = true;
-        if (l1.hti_num_fec_blocks.empty()) {
-            return;
-        }
-        ti_count_ = l1.hti_num_ti_blocks + size_t{1};
-        if_blocks_ = l1.hti_num_fec_blocks[0] + size_t{1};
-        ofdm::HtiConfig hc;
-        hc.cells_per_fec_block = block_cells_;
-        hc.fec_blocks_ti_max =
-            ofdm::hti_fec_blocks_ti_max(l1.hti_num_fec_blocks_max + size_t{1}, ti_count_);
-        hc.cell_interleaver = l1.hti_cell_interleaver != 0;
-        if (hc.fec_blocks_ti_max != hti_config_.fec_blocks_ti_max ||
-            hc.cell_interleaver != hti_config_.cell_interleaver || !hti_.is_configured()) {
-            if (!hti_.configure(hc)) {
-                return;
-            }
-            hti_config_ = hc;
-            ti_in_.resize(hc.fec_blocks_ti_max * block_cells_);
-            ti_out_.resize(hc.fec_blocks_ti_max * block_cells_);
-        }
-        if (ofdm::hti_fec_blocks_in_ti_block(if_blocks_, ti_count_, 0) > hc.fec_blocks_ti_max) {
-            return;  // signalling inconsistent with N_FEC_TI_MAX
-        }
-        ti_block_ = 0;
-        ti_fill_ = 0;
-        started_ = true;
-        skip_ = false;
-        return;
-    }
-    if (config_.cti && started_ && cti_.commutator() != l1.cti_start_row % config_.cti_rows) {
-        ++resyncs_;
-        started_ = false;
-    }
-    skip_ = false;
-    if (!started_) {
-        if (!config_.cti && l1.fec_block_start == 0x7fff) {
-            skip_ = true;  // no FEC Block begins in this Subframe (9.3)
-            return;
-        }
-        start(l1);
-    }
+    ti_.begin(l1);
 }
 
 void PlpDecoder::push(const sample_t* cells, const ofdm::cell_weight_t* weights, size_t n,
                       const Sink& sink) {
-    if (skip_ || !started_) {
+    if (!ti_.active()) {
         return;
     }
     const double alpha = config_.ldm_alpha;
@@ -247,52 +190,20 @@ void PlpDecoder::push(const sample_t* cells, const ofdm::cell_weight_t* weights,
                             wf / (1.0f + static_cast<float>(alpha * alpha) * wf)};
 #endif
         }
-        if (config_.hti) {
-            for (size_t i = 0; i < len; ++i) {
-                take_ti(chunk_in_[i], sink);
-            }
-            continue;
-        }
-        const Cell* out = chunk_in_.data();
-        if (config_.cti) {
-            cti_.process(chunk_in_.data(), chunk_out_.data(), len);
-            out = chunk_out_.data();
-        }
-        for (size_t i = 0; i < len; ++i, ++out_index_) {
-            if (out_index_ >= block_start_) {
-                take(out[i], sink);
-            }
-        }
+        ti_.push(chunk_in_.data(), len,
+                 [this, &sink](const Cell& c, bool first) { take(c, first, sink); });
     }
 }
 
-void PlpDecoder::take(const Cell& c, const Sink& sink) {
+void PlpDecoder::take(const Cell& c, bool first, const Sink& sink) {
+    if (first) {
+        block_fill_ = 0;  // a FEC Block cut short by a restart is dropped
+    }
     block_[block_fill_] = c.cell;
     block_weights_[block_fill_] = c.weight;
     if (++block_fill_ == block_cells_) {
         decode_block(sink);
         block_fill_ = 0;
-    }
-}
-
-void PlpDecoder::take_ti(const Cell& c, const Sink& sink) {
-    if (ti_block_ == ti_count_) {
-        return;  // past the interleaving frame
-    }
-    const size_t blocks = ofdm::hti_fec_blocks_in_ti_block(if_blocks_, ti_count_, ti_block_);
-    ti_in_[ti_fill_] = c;
-    if (++ti_fill_ < blocks * block_cells_) {
-        return;
-    }
-    ti_fill_ = 0;
-    ++ti_block_;
-    if (blocks > hti_config_.fec_blocks_ti_max ||
-        !hti_.deinterleave_ti_block(ti_in_.data(), blocks, ti_out_.data())) {
-        ti_block_ = ti_count_;  // signalling inconsistent with N_FEC_TI_MAX
-        return;
-    }
-    for (size_t i = 0; i < blocks * block_cells_; ++i) {
-        take(ti_out_[i], sink);
     }
 }
 

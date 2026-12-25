@@ -9,21 +9,14 @@
 //   1. LDM core layer (6.4): the cells are beta (c + alpha e); the core
 //      cell c is demapped from z / beta with the Enhanced Layer counted as
 //      noise of power alpha^2 (alpha, beta of Table 6.16);
-//   2. time de-interleaving (7.1): CTI with the commutator at
-//      L1D_plp_CTI_start_row on the Subframe's first cell of the PLP, the
-//      first complete FEC Block leaving the de-interleaver
-//      C + Nrows (Nrows - 1) cells later, C from L1D_plp_CTI_fec_block_start
-//      (9.3); HTI within a Subframe (7.1.5): its interleaving frame of
-//      L1D_plp_HTI_num_fec_blocks + 1 FEC Blocks split into N_TI TI Blocks
-//      (7.1.5.1), each through the Twisted Block and Cell de-interleavers;
-//      without time interleaving FEC Blocks start at
-//      L1D_plp_fec_block_start;
+//   2. time de-interleaving and FEC Block alignment (7.1, 9.3), by
+//      PlpTimeDeinterleaver: CTI, intra-Subframe HTI, or none;
 //   3. per FEC Block: weighted demapping (ConstellationDemapper, noise
 //      variance 1, the weights carrying each cell's SNR), bit
 //      de-interleaving, LDPC, BCH, Baseband Packet descrambling (5.2.3).
-// The CTI's commutator must continue across Subframes; when the signalled
+// The CTI's commutator continues across Subframes; when the signalled
 // start row says a Subframe was missed, the decoder starts over from that
-// Subframe (resyncs counts it).
+// Subframe (resyncs counts it) and drops a FEC Block it had begun.
 //
 // Not handled (plp_decoder_config() returns false): inter-Subframe HTI
 // (the Convolutional Delay Line), CRC or no outer
@@ -41,8 +34,8 @@
 #include "fec/bit_deinterleaver.h"
 #include "fec/ldpc_decoder.h"
 #include "framing/l1_signaling.h"
+#include "framing/plp_time_deinterleaver.h"
 #include "ofdm/constellation_demapper.h"
-#include "ofdm/time_deinterleaver.h"
 #include "types.h"
 
 #include <cstddef>
@@ -99,7 +92,7 @@ public:
         return blocks_;
     }
     size_t resyncs() const {
-        return resyncs_;
+        return ti_.resyncs();
     }
 
 private:
@@ -107,36 +100,20 @@ private:
         sample_t cell;
         ofdm::cell_weight_t weight;
     };
-    void start(const L1DetailPlp& l1);
     void decode_block(const Sink& sink);
-    void take(const Cell& c, const Sink& sink);
-    void take_ti(const Cell& c, const Sink& sink);
+    void take(const Cell& c, bool first, const Sink& sink);
 
     PlpDecoderConfig config_;
     size_t block_cells_ = 0;
     size_t payload_bits_ = 0;
-    ofdm::CtiDeinterleaver<Cell> cti_;
-    ofdm::HtiDeinterleaver<Cell> hti_;
-    ofdm::HtiConfig hti_config_;
-    std::vector<Cell> ti_in_;
-    std::vector<Cell> ti_out_;
-    size_t ti_fill_ = 0;
-    size_t ti_block_ = 0;   // TI Block s of the Subframe's interleaving frame
-    size_t ti_count_ = 0;   // N_TI
-    size_t if_blocks_ = 0;  // FEC Blocks in the interleaving frame
-    bool started_ = false;
-    bool skip_ = false;         // no FEC Block start known yet (no TI)
-    uint64_t out_index_ = 0;    // de-interleaver outputs so far
-    uint64_t block_start_ = 0;  // output index of the next FEC Block
+    PlpTimeDeinterleaver<Cell> ti_;
     size_t blocks_ = 0;
-    size_t resyncs_ = 0;
 
     ofdm::ConstellationDemapper demapper_;
     fec::BitDeinterleaver bit_deinterleaver_;
     std::unique_ptr<fec::LdpcDecoder> ldpc_;
     fec::BchDecoder bch_;
     std::vector<Cell> chunk_in_;
-    std::vector<Cell> chunk_out_;
     std::vector<sample_t> block_;
     std::vector<ofdm::cell_weight_t> block_weights_;
     size_t block_fill_ = 0;

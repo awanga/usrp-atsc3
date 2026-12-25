@@ -28,6 +28,7 @@ set(FRAMING_HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/subframe_demod.h      # FFT bins -> Subframe data cells + SNR weights
     ${CMAKE_CURRENT_SOURCE_DIR}/cell_snr.h
     ${CMAKE_CURRENT_SOURCE_DIR}/plp_decoder.h       # PLP cells -> Baseband Packets
+    ${CMAKE_CURRENT_SOURCE_DIR}/plp_time_deinterleaver.h  # PLP cells -> FEC Block cells
     ${CMAKE_CURRENT_SOURCE_DIR}/frame_receiver.h    # Frame samples -> selected PLPs' Baseband Packets
     ${CMAKE_CURRENT_SOURCE_DIR}/stream_receiver.h   # capture-rate stream -> selected PLPs' Baseband Packets
     ${CMAKE_CURRENT_SOURCE_DIR}/baseband_packet.h  # AXI4-S: TDATA=uint8 TVALID TREADY TLAST(BBP)
