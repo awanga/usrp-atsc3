@@ -12,7 +12,6 @@
 #include <fec/ldpc_decoder.h>
 #include <memory>
 #include <pmt/pmt.h>
-#include <vector>
 
 namespace gr {
 namespace atsc3 {
@@ -24,9 +23,6 @@ private:
     int max_iterations_;
 
     std::unique_ptr<::atsc3::fec::LdpcDecoder> ldpc_decoder_;
-
-    // Output buffer for decoded bits
-    std::vector<uint8_t> decoded_bits_;
 
     // Statistics (thread-safe)
     std::atomic<float> avg_iterations_{0.0f};

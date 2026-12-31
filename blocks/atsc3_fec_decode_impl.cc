@@ -5,6 +5,7 @@
 
 #include "atsc3_fec_decode_impl.h"
 
+#include <framing/baseband_packet.h>
 #include <gnuradio/io_signature.h>
 
 namespace gr {
@@ -52,20 +53,16 @@ void fec_decode_impl::reconfigure() {
 
     ldpc_decoder_ = std::make_unique<::atsc3::fec::LdpcDecoder>(config);
 
-    // Calculate output size (information bits packed into bytes)
-    size_t info_bits = ldpc_decoder_->info_bits();
-    size_t output_bytes = (info_bits + 7) / 8;
-    decoded_bits_.resize(output_bytes);
+    // One codeword's information bits, packed into bytes, per work call
+    // unit: a smaller noutput_items could never hold a codeword, and
+    // general_work would return 0 forever on the stream's last one.
+    set_output_multiple(static_cast<int>(ldpc_decoder_->info_bits() / 8));
 }
 
 void fec_decode_impl::forecast(int noutput_items, gr_vector_int& ninput_items_required) {
-    // For each output byte, we need approximately codeword_length / output_bytes input LLRs
-    size_t info_bits = ldpc_decoder_->info_bits();
-    size_t output_bytes = (info_bits + 7) / 8;
-
-    // Input LLRs needed per output byte
-    double llrs_per_byte = static_cast<double>(codeword_length_) / output_bytes;
-    ninput_items_required[0] = static_cast<int>(noutput_items * llrs_per_byte);
+    // noutput_items is a whole number of codewords (set_output_multiple).
+    const int output_bytes = static_cast<int>(ldpc_decoder_->info_bits() / 8);
+    ninput_items_required[0] = noutput_items / output_bytes * codeword_length_;
 }
 
 int fec_decode_impl::general_work(int noutput_items, gr_vector_int& ninput_items,
@@ -75,7 +72,7 @@ int fec_decode_impl::general_work(int noutput_items, gr_vector_int& ninput_items
     uint8_t* out = static_cast<uint8_t*>(output_items[0]);
 
     size_t info_bits = ldpc_decoder_->info_bits();
-    size_t output_bytes = (info_bits + 7) / 8;
+    size_t output_bytes = info_bits / 8;  // Kldpc is a multiple of 360
 
     int available_codewords = ninput_items[0] / codeword_length_;
     int output_capacity = noutput_items / static_cast<int>(output_bytes);
@@ -97,9 +94,9 @@ int fec_decode_impl::general_work(int noutput_items, gr_vector_int& ninput_items
         // Update statistics
         update_statistics(result.converged, static_cast<int>(result.iterations_used));
 
-        // Copy decoded bits to output
-        size_t bytes_to_copy = std::min(result.decoded_bits.size(), output_bytes);
-        std::memcpy(out + cw * output_bytes, result.decoded_bits.data(), bytes_to_copy);
+        // decoded_bits holds one bit per byte; the output is packed.
+        ::atsc3::framing::pack_bits_msb_first(result.decoded_bits.data(), info_bits,
+                                              out + cw * output_bytes);
 
         produced += static_cast<int>(output_bytes);
         consumed += codeword_length_;

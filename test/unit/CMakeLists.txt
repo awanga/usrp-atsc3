@@ -181,4 +181,21 @@ if(TARGET gnuradio-atsc3)
         PROPERTIES
             LABELS "unit"
     )
+
+    add_executable(test_fec_decode_block test_fec_decode_block.cc)
+    target_include_directories(test_fec_decode_block
+        PRIVATE ${CMAKE_SOURCE_DIR}/blocks ${CMAKE_SOURCE_DIR}/lib)
+    target_link_libraries(test_fec_decode_block
+        PRIVATE
+            gnuradio-atsc3
+            atsc3_lib
+            gnuradio::gnuradio-runtime
+            gnuradio::gnuradio-blocks
+            GTest::gtest
+            GTest::gtest_main
+    )
+    gtest_discover_tests(test_fec_decode_block
+        PROPERTIES
+            LABELS "unit"
+    )
 endif()
