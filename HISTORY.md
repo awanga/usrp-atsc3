@@ -1539,3 +1539,13 @@ below holds the same bit-exact bar against its C++ reference.
 - Checks: float build every label but hw/benchmark 870/870; fxp unit 817.
   fxp non-unit suites not rerun (fxp LDPC path unchanged; RTL golden
   `ldpc_decoder_gen` uses it).
+
+## 2026-12-31 — fec_decode block: packed output, no stall
+
+- User: keep the GR blocks float-only; fix the block bug instead. The
+  block emitted one information bit per output byte (decoded_bits copied
+  as is); it now packs Kldpc/8 bytes MSB first. Its new flowgraph test
+  (`test_fec_decode_block`) also exposed a stall: forecast over-asked, so
+  the last codeword of a stream never decoded (general_work returned 0
+  forever). Fixed with set_output_multiple(Kldpc/8) and a whole-codeword
+  forecast. Float build every label but hw/benchmark 871/871.
