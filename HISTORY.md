@@ -1440,3 +1440,53 @@ below holds the same bit-exact bar against its C++ reference.
 - Synth: CTI at 1024 rows x 64-bit cells needs 33.5 Mbit of RAM, the top
   44 Mbit: not on-chip on the N210 (open). Register map entries for these
   blocks predate the RTL; not changed (approval).
+
+## 2026-12-31 — FEC RTL (plan 9.11) and the TI memory decision
+
+- RTL: `plp_cell_extractor.v` (one non-dispersed PLP out of a Subframe by
+  L1-Detail start/size; flags a Subframe that ends first),
+  `bit_deinterleaver.v` (A/322 6.2: Type B parity interleaver, group-wise
+  order from a 15,120-entry ROM that `bit_deinterleaver_gen` writes,
+  Type A/B block interleaver; about 4 cycles per bit), `ldpc_decoder.v`
+  (the lib's fxp layered min-sum, `min_sum_iteration_fxp`; every Annex A
+  code from three ROMs `ldpc_decoder_gen` writes; about 200k cycles per
+  iteration at 16200 bits).
+- Benches: unit benches bit-exact on Verilator and Icarus (LDPC 64800-bit
+  codes on Verilator unless HDL_FULL=1). `deinterleaver_chain_tb` is now
+  freq -> plp_cell_extractor -> time (the tb gate is gone). New
+  `fec_chain_tb`: demapper -> bit de-interleaver -> LDPC (QPSK rate 8/15
+  two codewords at 0.5 dB, 16-QAM 4/15 at -3 dB). The demapper's int8
+  LLRs are coarse near threshold: QPSK at -0.4 dB did not converge even
+  in the reference chain.
+- Formal: extractor unbounded (smtbmc). Bit de-interleaver unbounded in
+  three assume-guarantee jobs over one harness (configuration 45 cones;
+  framing and read address by 2-induction). Neither whole-model smtbmc
+  induction (z3, yices) nor per-cone PDR closed while the mapping was
+  stated with 17-bit divides and multiplies; quotient/remainder
+  certificates, ghost counters with accumulated products (360 g,
+  Qldpc s) and conjoined invariants did. `prove_pdr.sh` takes a job's
+  IND_FRAMES/IND_TIMEOUT from a `# prove_pdr:` line in its .sby. LDPC
+  bounded: ABC bmc3 depth 36, one whole decode of a shrunk code against a
+  ghost model; SBY 0.68 cannot replay ABC witnesses of it (`aigsmt
+  none`).
+- Mutants, all killed: extractor 3 (sim and formal; one also by the
+  chain bench), bit de-interleaver 3 (sim; formal by a counterexample
+  for the short-block one, induction-only for the other two, whose
+  2-induction no longer closes and whose PDR finds nothing in 30 min:
+  their bugs show only after a whole 16200-beat block; one also by
+  `fec_chain_tb`), LDPC 4 (sim 3, formal 4 at frames 14-15; the
+  saturation asymmetry is formal-only, out of int8 inputs' reach).
+  `run_mutants.py` gained a `pdr:<job>` checker.
+- Synth: extractor 722 cells; bit de-interleaver 0.64 Mbit; LDPC 6.3 Mbit
+  (check messages 5 Mbit).
+- Register map v0.6.0 approved without a `release/` branch; v0.7.0
+  approved and applied: LDPC region to the RTL (MIN_SUM_SCALE_Q2,
+  CFG_INVALID, BLOCK_LENGTH_ERROR; EARLY_TERM_THRESHOLD dropped), new
+  plp_cell_extractor (0x13000) and bit_deinterleaver (0x14000) regions
+  appended after the chain-ordered ones.
+- TI memory: the user chose one CTI/HTI memory on the XCKU5P, optionally
+  in DDR4, narrower cells optional. L1-Detail of the 2026-12-13 captures
+  shows both stations' main services need almost A/322 7.1.2's 2^19 cells
+  (ch25 CTI 1024 rows, ch33 HTI 477,900): default one 2^19 x 64-bit
+  memory in DDR4; on-chip (2^17 for bring-up) and narrower cells stay
+  parameters (`hg_xcku5p_testbed.md`).

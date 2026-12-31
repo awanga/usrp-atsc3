@@ -11,9 +11,11 @@
   cocotb bench on Verilator and Icarus vs. a golden CLI linking
   `atsc3_lib`; committed mutants; formal with a ghost-model integrity
   property (or a recorded reason); lint; synthesis; integration scenario.
-- Formal: flatten+`expose` (not `bind`), `smtbmc z3`; ABC PDR via
-  `prove_pdr.sh` for heavy datapaths; mutants via `hdl/mutants/`.
+- Formal: flatten+`expose` (not `bind`), `smtbmc` (yices fastest); ABC
+  PDR/k-induction per cone via `prove_pdr.sh`; mutants via `hdl/mutants/`.
 - Datapaths are sequential, correctness first; throughput is plan 9.17.
+- TI memory (2026-12-31): one 2^19-cell CTI/HTI memory in XCKU5P DDR4; on-chip
+  and narrower-cell builds stay parameters (`hg_xcku5p_testbed.md`).
 
 ## Reason
 
@@ -24,33 +26,28 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
 ## Status
 
 - Branch rebased onto `develop` 2026-10-29; needs one onto 9729ee4 (v1.0.1).
-- Spec gaps before 9.10 fixed 2026-11-16/17, one commit per gap (list
-  in HISTORY.md; register maps v0.2.0, v0.4.0; docs 7af7544).
-  Replay on the 2026-12-13 ch25/ch33 captures: every bootstrap
-  detected, decoded, framed; `e2e_offline_test.py` runs the GR block (c6caaa0).
-  `LineExcisor` before bootstrap detect/decode (70d2dcf), marks
-  lines on an averaged spectrum (5f77e4e); TVRX gain (d7ba6b0) and RSSI
-  NaN (3caad98); GR `bootstrap_detect` block fixed (67c175c).
-- Receive chain in lib: L1Decoder, SubframeDemodulator, PlpDecoder (CTI,
-  intra-Subframe HTI, LDM core), FrameReceiver, StreamReceiver (a71a0da);
-  GR `frame_receiver` (d826892), in `atsc3_rx.grc` (13ac389). Replay and
-  e2e: L1 CRCs on all 41+40 frames; QPSK 2/15 PLP 16 every FEC Block
-  BCH-ok (ch25 23, ch33 14), float+fxp. AlpDemux per A/330:2025-07 5
-  (a475805; PDF in docs/refs, untracked); GR alp_demux drains and resyncs
-  (b6621f4): ch33's one IPv4 packet passes e2e. Unit 795/797 + ALP.
-- RTL done through 9.9 plus `cp_removal.v`; frame_sync/frame_correlator
-  RTL deleted (6aedd94, register map v0.3.0). Bootstrap front end
-  re-ported 2026-12-23: CAB `bootstrap_detector.v`, `line_excisor.v`, 2K
-  inverse `fft_engine.v`, `bootstrap_frontend_tb`; formal per-cone PDR;
-  register map v0.5.0. 9.10 done 2026-12-25: `freq_`, `cell_`, `cti_`,
-  `time_deinterleaver.v` (CTI, HTI, FEC Block alignment; lib extracted as
-  `PlpTimeDeinterleaver`, 3a841be), `deinterleaver_chain_tb` (HISTORY.md).
+- Spec gaps before 9.10 fixed 2026-11-16/17 (HISTORY.md). ch25/ch33
+  replay: every bootstrap detected, decoded, framed (c6caaa0);
+  `LineExcisor` before bootstrap (70d2dcf, 5f77e4e); TVRX gain (d7ba6b0),
+  RSSI NaN (3caad98), GR `bootstrap_detect` fixed (67c175c).
+- lib receive chain (a71a0da; GR d826892, 13ac389): L1 CRCs on all 41+40
+  frames; QPSK 2/15 PLP 16 every FEC Block BCH-ok (ch25 23, ch33 14),
+  float+fxp. AlpDemux per A/330:2025-07 (a475805, b6621f4; PDF in
+  docs/refs, untracked): ch33's IPv4 packet passes e2e. Unit 795/797 + ALP.
+- RTL done through 9.11 (per-block record in HISTORY.md): bootstrap
+  front end re-ported 2026-12-23 (CAB detector, `line_excisor.v`); 9.10
+  de-interleavers 2026-12-25; 9.11 2026-12-31: `bit_deinterleaver.v`,
+  `ldpc_decoder.v` (layered min-sum, Annex A ROMs), `plp_cell_extractor.v`
+  (in `deinterleaver_chain_tb`), `fec_chain_tb`. Register map v0.7.0
+  (approved; map versions need no `release/` branch).
 
 ## Next
 
-1. `ctest -L hw` on a TVRX + UHD 3.15 host (see Open).
-2. Then 9.11 LDPC (and the 6.2 bit de-interleaver), 9.12 BCH, 9.13 L1 + config sequencer,
-   9.14 ALP, 9.15 AXI4-Lite, 9.16 end-to-end, 9.17 throughput (`hg_xcku5p_testbed.md`).
+1. Shared TI memory port (CTI + HTI on one memory; on-chip and AXI4
+   backends, behavioural DDR4 model in sim), as decided above.
+2. `ctest -L hw` on a TVRX + UHD 3.15 host (see Open).
+3. 9.12 BCH, 9.13 L1 + config sequencer, 9.14 ALP, 9.15 AXI4-Lite,
+   9.16 end-to-end, 9.17 throughput (`hg_xcku5p_testbed.md`).
 
 ## Open
 
@@ -58,7 +55,13 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   branches = 64 KB ROM for an RTL port; revisit when porting.
 - Not done in lib: CDL (inter-subframe HTI), MIMO, LDM enhanced layer,
   bonding; nothing fills `Atsc3Config`; FrameReceiver allocates per
-  Frame; register map `c_source` cites removed `l1_decoder.h` (approval).
+  Frame; register map `l1_status` cites removed `l1_decoder.h` (DVB-T2
+  L1Pre/L1Post stand-in): redo at 9.13 (approval).
+- PlpDecoder decodes LDPC with the default float LdpcConfig even in the
+  fxp build; the RTL ports the fxp path (`use_fixed_point`), which the
+  benches compare against. Switching PlpDecoder is a lib behaviour change.
+- Demapper int8 LLRs are coarse near threshold (QPSK about +/-1 there):
+  `fec_chain_tb` needs ~1 dB more SNR than unquantized LLRs (model scale).
 - ch25 PLP0 (LDM core, QPSK 9/15) is below threshold (core SINR ~2.2
   dB); ch33 PLP0/1 (64/256-QAM 11/15) far below: only PLP 16 decodes.
 - ch25/ch33 captures (62b348e) are TVRX2 + UHD 4.8 (`core:hw`), not TVRX +
@@ -72,19 +75,15 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   NOISE_VARIANCE / MIN_CHANNEL_MAGNITUDE as Q1.15 (changing it needs
   approval; decide at the control-plane block, 9.15).
 - No production block selects the active window from the FFT bins or
-  buffers them for the estimate (bench uses a behavioural buffer), nor
-  extracts PLP cells between the de-interleavers (bench gate): 9.16.
-- De-interleaver RAM at full depth (CTI 1024 rows x 64 bits 33.5 Mbit, HTI
-  8.4 Mbit) is beyond N210 block RAM: target decision. Register map
-  de-interleaver entries predate the RTL (ROMs, DEPTH): approval needed,
-  as for whether map versions need a `release/` branch (asked, open).
-- linear_interp formal: ~21 min (yices), 4000 s limit, shrunk proof (6
-  carriers, 4-bit divider, always-ready); 3+ pilot lists, stalls, flags
-  sim-only. Only pilot_extractor re-timed with yices.
+  buffers them for the estimate (bench uses a behavioural buffer): 9.16.
+  plp_cell_extractor takes one non-dispersed PLP (no subslicing, no LDM).
+- ldpc_decoder formal is bounded (bmc3 depth 36, one whole decode at
+  Ninner 4); 64800-bit codes Verilator-only (Icarus with HDL_FULL=1).
 - Throughput (9.17): bootstrap_detector ~150 and line_excisor ~60-150
   cycles/sample; freq_correction 18 cycles/sample, FFT ~192.5k
   cycles per 8K symbol vs a ~16 cycles/sample budget at 100 MHz;
   `ofdm_frontend_tb` `realtime_budget_8k` is an expected failure.
+  LDPC ~200k cycles per iteration (16200-bit), bit de-interleaver 4/bit.
 - CI runs no HDL: `ci.yml` is ubuntu-22.04 (older Verilator/Yosys) and
   SymbiYosys 0.68 is a source install here. Needs an ubuntu-24.04 job
   (or the CI container) pinned to `hdl/docs/toolchain.md` versions.
@@ -97,4 +96,5 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   Boost BSL-1.0, GoogleTest/pybind11 BSD-3-Clause, ONNX Runtime MIT;
   dev tools: pypdf BSD-3-Clause (NUC generator), cocotb BSD-3-Clause,
   pytest MIT, Verilator LGPL-3.0/Artistic-2.0, Icarus GPL-2.0*, Yosys/SBY
-  ISC, z3 MIT, cvc5 BSD-3-Clause. All compatible with MPL-2.0 as used.
+  ISC, z3 MIT, yices GPL-3.0*, cvc5 BSD-3-Clause. All compatible with
+  MPL-2.0 as used (tools, not linked).

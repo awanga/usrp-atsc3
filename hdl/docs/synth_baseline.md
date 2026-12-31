@@ -30,6 +30,9 @@ RTL change and update this table; a large jump is a regression to explain.
 | cell_deinterleaver | 1,795 | 1 | 2,097,152 |
 | cti_deinterleaver | 2,063 | 2 | 33,532,928 |
 | time_deinterleaver | 11,612 | 4 | 44,018,688 |
+| plp_cell_extractor | 722 | 0 | 0 |
+| bit_deinterleaver | 9,305 | 3 | 639,408 |
+| ldpc_decoder | 4,013 | 7 | 6,268,776 |
 
 The four channel-estimator rows, the equalizer and the demapper rows were measured on 2026-11-15 with the same
 flow. `bootstrap_detector` (re-ported to the A/321 CAB detector), `line_excisor` (new; its
@@ -39,7 +42,22 @@ measured on 2026-12-25 at their defaults: 64-bit cells ({cell, weight}), 1024 CT
 Table 9.26 maximum, 523,776 cells of delay lines) and a 131,072-cell HTI TI Block buffer.
 `time_deinterleaver` includes its `cti_deinterleaver` and `cell_deinterleaver`. Those RAMs are
 far beyond on-chip block RAM on the N210's FPGA; where they live is a target decision, not
-settled by the generic RTL.
+settled by the generic RTL. The FEC rows (new) were measured on 2026-12-31:
+`bit_deinterleaver` holds one 64800 x 8 LLR block and the 15,120-entry group-order ROM;
+`ldpc_decoder` holds the APP LLRs (64800 x 16), the check messages (311,040 x 16, the
+64800-bit 7/15 code's edges, 5 Mbit) and the Annex A ROMs (about 250 kbit).
+
+Options for the CTI delay lines (33.5 Mbit), weighed for the XCKU5P test bed in
+`hg_xcku5p_testbed.md` (decided 2026-12-31: one CTI/HTI memory, (b), in DDR4, (d), with
+on-chip and narrower-cell builds kept as parameters): (a) a synthesis-time row limit below Table 9.26's 1024, with configurations
+past it flagged the way HTI's `capacity_exceeded` is (256 rows: 8.4 Mbit); (b) one RAM shared
+by CTI and HTI, since a PLP uses one or the other (saves the 8.4 Mbit HTI buffer); (c) a
+narrower cell word than 64-bit {cell, weight}, which the lib must quantize identically to
+stay bit-exact; (d) external DDR4 (the HG XCKU5P test bed has about 1 GB): about 0.8 Gbit/s
+of reads plus writes at 6.25 Mcells/s; each commutator step touches a different row, so the
+accesses are random, which DDR4's activate rate covers about tenfold without write-combining
+(`hg_xcku5p_testbed.md`); (e) on-chip on the XCKU5P (16.9 Mbit BRAM + 18
+Mbit URAM), which fits CTI only with (b) or (c) and little else. None fits the N210.
 
 Formal wall-clock: every job except `pilot_extractor` closes inside the
 default 900 s limit of `run_formal.sh`; `pilot_extractor` (yices) needs
@@ -49,3 +67,7 @@ default; `constellation_demapper` takes about 1340 s (BMC, run with `FORMAL_TIME
 `complex_divider` takes about 40 s and `equalizer` about 10 s (multipliers cut).
 `freq_deinterleaver` and `cell_deinterleaver` take under 20 s each (cell RAMs cut);
 `cti_deinterleaver` (ABC PDR via `prove_pdr.sh`, 4 rows) about 1 minute.
+On 2026-12-31: `plp_cell_extractor` about 20 s; `ldpc_decoder` 276 s (ABC bmc3 depth 36,
+then the yices cover); the three `bit_deinterleaver` jobs 999 s (45 cones by k-induction or
+PDR, then the cover), 337 s and 584 s (2-induction), so run the first with
+`FORMAL_TIMEOUT=4000`.
