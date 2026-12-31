@@ -1490,3 +1490,16 @@ below holds the same bit-exact bar against its C++ reference.
   (ch25 CTI 1024 rows, ch33 HTI 477,900): default one 2^19 x 64-bit
   memory in DDR4; on-chip (2^17 for bring-up) and narrower cells stay
   parameters (`hg_xcku5p_testbed.md`).
+
+## 2026-12-31 — PlpDecoder decodes LDPC in fixed point in the fxp build
+
+- At the user's request, `PlpDecoder` sets `LdpcConfig::use_fixed_point`
+  under `ATSC3_FIXED_POINT`, so the fxp lib runs the integer min-sum path
+  that `ldpc_decoder.v` ports. New test `LdpcUsesTheArithmeticOfTheBuild`
+  (a block on which the two paths take 5 and 4 iterations) failed in the
+  fxp build before the change. fxp unit 814/814; IQ replay fxp: PLP 16
+  every FEC Block BCH-ok as before (ch25 23, ch33 14).
+- Found on the way: the demapper's int8 LLRs are all zero in the fxp build
+  at cell SNR <= -3 dB and mostly zero in float, so QPSK 2/15 does not
+  decode below about -2 dB (fxp) or -3 dB (float; it failed at -5.2 dB)
+  (open; a demapper scaling change).

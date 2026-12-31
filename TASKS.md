@@ -57,11 +57,11 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   bonding; nothing fills `Atsc3Config`; FrameReceiver allocates per
   Frame; register map `l1_status` cites removed `l1_decoder.h` (DVB-T2
   L1Pre/L1Post stand-in): redo at 9.13 (approval).
-- PlpDecoder decodes LDPC with the default float LdpcConfig even in the
-  fxp build; the RTL ports the fxp path (`use_fixed_point`), which the
-  benches compare against. Switching PlpDecoder is a lib behaviour change.
-- Demapper int8 LLRs are coarse near threshold (QPSK about +/-1 there):
-  `fec_chain_tb` needs ~1 dB more SNR than unquantized LLRs (model scale).
+- Demapper int8 LLRs are near unit scale: all zero in the fxp build at cell
+  SNR <= -3 dB (float: mostly zero), so QPSK 2/15 fails below about -2 dB
+  fxp / -3 dB float, short of its ~-6 dB range (sets `fec_chain_tb` SNRs).
+  Fix: demapper LLR scaling (lib change, approval). L1FecDecoder's LDPC
+  is still float in the fxp build (PlpDecoder's is fxp since 2026-12-31).
 - ch25 PLP0 (LDM core, QPSK 9/15) is below threshold (core SINR ~2.2
   dB); ch33 PLP0/1 (64/256-QAM 11/15) far below: only PLP 16 decodes.
 - ch25/ch33 captures (62b348e) are TVRX2 + UHD 4.8 (`core:hw`), not TVRX +
