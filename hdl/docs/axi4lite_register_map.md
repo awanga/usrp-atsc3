@@ -1,6 +1,6 @@
 # OpenATSC3 HDL AXI4-Lite Register Map
 
-> Generated from `config/hdl_register_map.json` (v0.5.0) by `hdl/docs/generate_register_map.py`. Edit the JSON, not this file, and re-run the script.
+> Generated from `config/hdl_register_map.json` (v0.6.0) by `hdl/docs/generate_register_map.py`. Edit the JSON, not this file, and re-run the script.
 
 Source of truth for the RTL control plane's default-reset values and host/L1-sequencer write ownership. Generated doc: hdl/docs/axi4lite_register_map.md via hdl/docs/generate_register_map.py. See the HDL port plan for background.
 
@@ -13,6 +13,7 @@ Source of truth for the RTL control plane's default-reset values and host/L1-seq
 - `host` — Host-writable at any time via AXI4-Lite. Tuning/algorithm-select/test-override parameters not signaled by the ATSC 3.0 transmitter.
 - `l1` — Read-only to the host. Written internally by the config sequencer (not yet built) after L1-Pre/L1-Post decode (or computed from those fields). Reset value is the standalone-test default (see l1_status block) so each block is independently testable before the sequencer exists.
 - `const` — Not a real runtime register. Documents a compile-time/spec-fixed constant (tied off at synthesis). Included here for completeness only.
+- `status` — Read-only to the host. Driven by the block itself (configuration and signalling flags, counters); no reset value is written, the block clears it on its own reset.
 
 **Register formats:**
 
@@ -74,7 +75,7 @@ Canonical mirror of L1-Pre/L1-Post/active-PLP decode results (lib/framing/l1_dec
 | `CODE_RATE` | `0x50` | enum | `RATE_7_15` | l1 | *(`lib/config/atsc3_config.h:PlpConfig::code_rate`)* |
 | `CODEWORD_LENGTH_SHORT` | `0x54` | bool | `0` | l1 | *(`lib/config/atsc3_config.h:PlpConfig::codeword_length (LONG=64800/false, SHORT=16200/true)`)* |
 | `TI_MODE` | `0x58` | enum | `CTI` | l1 | *(`lib/config/atsc3_config.h:PlpConfig::ti_mode`)* |
-| `TI_DEPTH` | `0x5C` | uint32 | `0` | l1 | *(`lib/config/atsc3_config.h:PlpConfig::ti_depth (0-15)`)* |
+| `TI_DEPTH` | `0x5C` | uint32 | `0` | l1 | time_deinterleaver.CTI_ROWS is derived from it (Table 9.26) *(`lib/config/atsc3_config.h:PlpConfig::ti_depth (0-15)`)* |
 | `TI_NUM_BLOCKS` | `0x60` | uint32 | `0` | l1 | *(`lib/config/atsc3_config.h:PlpConfig::ti_num_blocks`)* |
 | `TI_EXTENDED` | `0x64` | bool | `0` | l1 | *(`lib/config/atsc3_config.h:PlpConfig::ti_extended`)* |
 | `NUM_FEC_BLOCKS` | `0x68` | uint32 | `0` | l1 | *(`lib/config/atsc3_config.h:PlpConfig::num_fec_blocks`)* |
@@ -232,7 +233,8 @@ Base address: `0xC000`
 
 | Register | Offset | Format | Reset | Writable by | Notes |
 |---|---|---|---|---|---|
-| `NUM_CELLS` | `0x00` | uint32 | `0` | l1 | Derived, not directly signaled: varies continuously with modulation x code rate x FEC block count. See the HDL port plan's cell-deinterleaver note -- NOT simply ROM-able like the frequency deinterleaver; needs an on-chip permutation-builder FSM or an enumerated num_cells restriction (open design question, not resolved by this register-map deliverable). *(`lib/ofdm/cell_deinterleaver.h:CellDeinterleaverConfig::num_cells`)* |
+| `NUM_CELLS` | `0x00` | uint32 | `0` | l1 | Standalone cell_deinterleaver only: in the receive chain the Cell de-interleaver is instanced inside time_deinterleaver (HTI) and takes Ncells from time_deinterleaver.BLOCK_CELLS. Ncells (Table 6.14), latched at reset; 1025..32768 (Nd 11..15) covers every FEC Block size, anything else sets NUM_CELLS_INVALID and cells pass straight through. *(`lib/ofdm/cell_deinterleaver.h:CellDeinterleaverConfig::num_cells`)* |
+| `NUM_CELLS_INVALID` | `0x04` | bool | `0` | status | NUM_CELLS outside 1025..32768 when last reset (the C++ refuses the configuration). *(`hdl/rtl/ofdm/cell_deinterleaver.v:cfg_num_cells_invalid`)* |
 
 ### `time_deinterleaver`
 
@@ -240,10 +242,13 @@ Base address: `0xD000`
 
 | Register | Offset | Format | Reset | Writable by | Notes |
 |---|---|---|---|---|---|
-| `MODE` | `0x00` | enum | `CTI` | l1 | Wired from l1_status.TI_MODE. *(`lib/ofdm/time_deinterleaver.h:TimeDeinterleaverConfig::mode`)* |
-| `DEPTH` | `0x04` | uint32 | `0` | l1 | Wired from l1_status.TI_DEPTH. Directly drives the delay-line RAM budget -- see the HDL port plan's time-deinterleaver note (up to ~31 Mbit at depth=15/QPSK). *(`lib/ofdm/time_deinterleaver.h:TimeDeinterleaverConfig::depth`)* |
-| `NUM_TI_BLOCKS` | `0x08` | uint32 | `0` | l1 | Wired from l1_status.TI_NUM_BLOCKS. *(`lib/ofdm/time_deinterleaver.h:TimeDeinterleaverConfig::num_ti_blocks`)* |
-| `CELLS_PER_BLOCK` | `0x0C` | uint32 | `0` | l1 | Derived from NUM_FEC_BLOCKS and the modulation/code-rate cells-per-FEC-block, not itself a literal L1 bitstream field. *(`lib/ofdm/time_deinterleaver.h:TimeDeinterleaverConfig::cells_per_block`)* |
+| `MODE` | `0x00` | enum | `CTI` | l1 | Wired from l1_status.TI_MODE; latched at reset. HTI is the intra-Subframe HTI (no CDL, no inter-Subframe interleaving). Value 3 sets CFG_INVALID. *(`lib/framing/plp_time_deinterleaver.h:PlpTimeDeinterleaverConfig::cti, ::hti`)* |
+| `BLOCK_CELLS` | `0x04` | uint32 | `0` | l1 | Ncells, cells per FEC Block (Table 6.14), derived from MODULATION and CODEWORD_LENGTH_SHORT; latched at reset. 0 or above 32768 sets CFG_INVALID. Also the Cell de-interleaver's Ncells. *(`lib/framing/plp_time_deinterleaver.h:PlpTimeDeinterleaverConfig::block_cells`)* |
+| `CTI_ROWS` | `0x08` | uint32 | `0` | l1 | Nrows of the CTI (Table 9.26 from L1D_plp_CTI_depth, as ofdm::cti_num_rows()); latched at reset. Read in CTI mode only: outside 2..1024 sets CFG_INVALID. The delay-line RAM is sized for 1024 rows at synthesis (33.5 Mbit at 64-bit cells, see hdl/docs/synth_baseline.md). *(`lib/framing/plp_time_deinterleaver.h:PlpTimeDeinterleaverConfig::cti_rows`)* |
+| `CFG_INVALID` | `0x0C` | bool | `0` | status | The latched configuration is one the C++ refuses; every cell is then accepted and discarded. *(`hdl/rtl/ofdm/time_deinterleaver.v:cfg_invalid`)* |
+| `SIGNALLING_INVALID` | `0x10` | bool | `0` | status | Sticky. A Subframe's L1-Detail values were ones a transmitter cannot send (CTI C < 0, an HTI TI Block of no or too many FEC Blocks, the Cell de-interleaver with a size it cannot take); that Subframe was skipped. *(`hdl/rtl/ofdm/time_deinterleaver.v:signalling_invalid`)* |
+| `CAPACITY_EXCEEDED` | `0x14` | bool | `0` | status | Sticky. An HTI TI Block does not fit the synthesized TI Block RAM (MAX_TI_CELLS); the Subframe was skipped. An RTL limit, not one of the C++. *(`hdl/rtl/ofdm/time_deinterleaver.v:capacity_exceeded`)* |
+| `RESYNCS` | `0x18` | uint32 | `0` | status | 16-bit count of CTI restarts after the first: a Subframe's L1D_plp_CTI_start_row disagreed with the commutator (a missed Subframe). *(`hdl/rtl/ofdm/time_deinterleaver.v:resyncs`)* |
 
 ### `freq_deinterleaver`
 
@@ -251,8 +256,9 @@ Base address: `0xE000`
 
 | Register | Offset | Format | Reset | Writable by | Notes |
 |---|---|---|---|---|---|
-| `FFT_SIZE` | `0x00` | enum | `FFT_8K` | l1 | Wired from l1_status.FFT_SIZE. Selects one of exactly 3 precomputed permutation ROMs (n in {6913,13825,27649}) -- see the HDL port plan's frequency-deinterleaver note. *(`lib/ofdm/freq_deinterleaver.h:FreqDeinterleaverConfig::fft_size`)* |
-| `NUM_ACTIVE_CARRIERS` | `0x04` | uint32 | `6913` | l1 | Wired from l1_status.NUM_ACTIVE_CARRIERS. *(`lib/ofdm/freq_deinterleaver.h:FreqDeinterleaverConfig::num_active_carriers`)* |
+| `FFT_SIZE` | `0x00` | enum | `FFT_8K` | l1 | Mmax of Table 7.11 as the literal size (the sequencer converts l1_status.FFT_SIZE, as for fft_engine); latched at reset. Any other value uses 8K and sets FFT_SIZE_INVALID. The addresses are generated by the Section 7.3 LFSRs, not read from ROMs. The symbol's data-cell count and index l arrive with each symbol on TUSER, not as registers. *(`lib/ofdm/freq_deinterleaver.h:FreqDeinterleaverConfig::fft_size`)* |
+| `FFT_SIZE_INVALID` | `0x04` | bool | `0` | status | *(`hdl/rtl/ofdm/freq_deinterleaver.v:cfg_fft_size_invalid`)* |
+| `SYMBOL_INVALID` | `0x08` | bool | `0` | status | Sticky. A symbol arrived with 0 data cells or more than the FFT size; it was dropped through its TLAST. *(`hdl/rtl/ofdm/freq_deinterleaver.v:symbol_invalid`)* |
 
 ### `ldpc_decoder`
 

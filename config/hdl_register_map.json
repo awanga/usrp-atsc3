@@ -2,13 +2,14 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "OpenATSC3 HDL AXI4-Lite Register Map",
     "description": "Source of truth for the RTL control plane's default-reset values and host/L1-sequencer write ownership. Generated doc: hdl/docs/axi4lite_register_map.md via hdl/docs/generate_register_map.py. See the HDL port plan for background.",
-    "version": "0.5.0",
+    "version": "0.6.0",
     "conventions": {
         "address_layout": "One 0x1000-aligned region per block, in RTL signal-chain order (bootstrap detector through ALP demux). Register offsets within a region are 4-byte aligned.",
         "writable_by": {
             "host": "Host-writable at any time via AXI4-Lite. Tuning/algorithm-select/test-override parameters not signaled by the ATSC 3.0 transmitter.",
             "l1": "Read-only to the host. Written internally by the config sequencer (not yet built) after L1-Pre/L1-Post decode (or computed from those fields). Reset value is the standalone-test default (see l1_status block) so each block is independently testable before the sequencer exists.",
-            "const": "Not a real runtime register. Documents a compile-time/spec-fixed constant (tied off at synthesis). Included here for completeness only."
+            "const": "Not a real runtime register. Documents a compile-time/spec-fixed constant (tied off at synthesis). Included here for completeness only.",
+            "status": "Read-only to the host. Driven by the block itself (configuration and signalling flags, counters); no reset value is written, the block clears it on its own reset."
         },
         "formats": {
             "uint32": "Plain unsigned 32-bit integer (counts, sizes, whole-Hz values).",
@@ -61,10 +62,10 @@
             {"name": "CODE_RATE", "offset": "0x50", "width": 8, "format": "enum", "enum_values": {"RATE_2_15": 0, "RATE_3_15": 1, "RATE_4_15": 2, "RATE_5_15": 3, "RATE_6_15": 4, "RATE_7_15": 5, "RATE_8_15": 6, "RATE_9_15": 7, "RATE_10_15": 8, "RATE_11_15": 9, "RATE_12_15": 10, "RATE_13_15": 11}, "reset": "RATE_7_15", "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::code_rate", "consumers": ["constellation_demapper", "ldpc_decoder"]},
             {"name": "CODEWORD_LENGTH_SHORT", "offset": "0x54", "width": 1, "format": "bool", "reset": false, "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::codeword_length (LONG=64800/false, SHORT=16200/true)", "consumers": ["ldpc_decoder", "bch_decoder"]},
             {"name": "TI_MODE", "offset": "0x58", "width": 8, "format": "enum", "enum_values": {"NONE": 0, "CTI": 1, "HTI": 2}, "reset": "CTI", "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::ti_mode", "consumers": ["time_deinterleaver"]},
-            {"name": "TI_DEPTH", "offset": "0x5C", "width": 8, "format": "uint32", "reset": 0, "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::ti_depth (0-15)", "consumers": ["time_deinterleaver"]},
-            {"name": "TI_NUM_BLOCKS", "offset": "0x60", "width": 16, "format": "uint32", "reset": 0, "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::ti_num_blocks", "consumers": ["time_deinterleaver"]},
+            {"name": "TI_DEPTH", "offset": "0x5C", "width": 8, "format": "uint32", "reset": 0, "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::ti_depth (0-15)", "notes": "time_deinterleaver.CTI_ROWS is derived from it (Table 9.26)", "consumers": ["time_deinterleaver"]},
+            {"name": "TI_NUM_BLOCKS", "offset": "0x60", "width": 16, "format": "uint32", "reset": 0, "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::ti_num_blocks", "consumers": []},
             {"name": "TI_EXTENDED", "offset": "0x64", "width": 1, "format": "bool", "reset": false, "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::ti_extended"},
-            {"name": "NUM_FEC_BLOCKS", "offset": "0x68", "width": 16, "format": "uint32", "reset": 0, "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::num_fec_blocks", "consumers": ["cell_deinterleaver (num_cells derived from this)"]},
+            {"name": "NUM_FEC_BLOCKS", "offset": "0x68", "width": 16, "format": "uint32", "reset": 0, "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::num_fec_blocks", "consumers": []},
             {"name": "FEC_BLOCK_START", "offset": "0x6C", "width": 32, "format": "uint32", "reset": 0, "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::fec_block_start"},
             {"name": "NUM_ACTIVE_CARRIERS", "offset": "0x70", "width": 16, "format": "uint32", "reset": 6913, "writable_by": "l1", "c_source": "computed from FFT_SIZE (8K->6913, 16K->13825, 32K->27649), per lib/ofdm/pilot_extractor.cc / freq_deinterleaver.cc auto-compute logic", "consumers": ["pilot_extractor", "channel_estimator", "equalizer", "freq_deinterleaver"]},
             {"name": "SCATTERED_PILOT_BOOST", "offset": "0x74", "width": 3, "format": "uint32", "reset": 0, "writable_by": "l1", "c_source": "lib/ofdm/pilot_extractor.h:PilotExtractorConfig::scattered_pilot_boost", "notes": "L1D_scattered_pilot_boost / L1B_first_sub_scattered_pilot_boost, 0..4 (A/322 Table 9.16); 5..7 reserved."}
@@ -193,23 +194,28 @@
         "cell_deinterleaver": {
             "base_address": "0xC000",
             "registers": [
-                {"name": "NUM_CELLS", "offset": "0x00", "format": "uint32", "reset": 0, "writable_by": "l1", "c_source": "lib/ofdm/cell_deinterleaver.h:CellDeinterleaverConfig::num_cells", "notes": "Derived, not directly signaled: varies continuously with modulation x code rate x FEC block count. See the HDL port plan's cell-deinterleaver note -- NOT simply ROM-able like the frequency deinterleaver; needs an on-chip permutation-builder FSM or an enumerated num_cells restriction (open design question, not resolved by this register-map deliverable)."}
+                {"name": "NUM_CELLS", "offset": "0x00", "format": "uint32", "reset": 0, "writable_by": "l1", "c_source": "lib/ofdm/cell_deinterleaver.h:CellDeinterleaverConfig::num_cells", "notes": "Standalone cell_deinterleaver only: in the receive chain the Cell de-interleaver is instanced inside time_deinterleaver (HTI) and takes Ncells from time_deinterleaver.BLOCK_CELLS. Ncells (Table 6.14), latched at reset; 1025..32768 (Nd 11..15) covers every FEC Block size, anything else sets NUM_CELLS_INVALID and cells pass straight through."},
+                {"name": "NUM_CELLS_INVALID", "offset": "0x04", "format": "bool", "reset": false, "writable_by": "status", "c_source": "hdl/rtl/ofdm/cell_deinterleaver.v:cfg_num_cells_invalid", "notes": "NUM_CELLS outside 1025..32768 when last reset (the C++ refuses the configuration)."}
             ]
         },
         "time_deinterleaver": {
             "base_address": "0xD000",
             "registers": [
-                {"name": "MODE", "offset": "0x00", "format": "enum", "enum_values": {"NONE": 0, "CTI": 1, "HTI": 2}, "reset": "CTI", "writable_by": "l1", "c_source": "lib/ofdm/time_deinterleaver.h:TimeDeinterleaverConfig::mode", "notes": "Wired from l1_status.TI_MODE."},
-                {"name": "DEPTH", "offset": "0x04", "format": "uint32", "reset": 0, "writable_by": "l1", "c_source": "lib/ofdm/time_deinterleaver.h:TimeDeinterleaverConfig::depth", "notes": "Wired from l1_status.TI_DEPTH. Directly drives the delay-line RAM budget -- see the HDL port plan's time-deinterleaver note (up to ~31 Mbit at depth=15/QPSK)."},
-                {"name": "NUM_TI_BLOCKS", "offset": "0x08", "format": "uint32", "reset": 0, "writable_by": "l1", "c_source": "lib/ofdm/time_deinterleaver.h:TimeDeinterleaverConfig::num_ti_blocks", "notes": "Wired from l1_status.TI_NUM_BLOCKS."},
-                {"name": "CELLS_PER_BLOCK", "offset": "0x0C", "format": "uint32", "reset": 0, "writable_by": "l1", "c_source": "lib/ofdm/time_deinterleaver.h:TimeDeinterleaverConfig::cells_per_block", "notes": "Derived from NUM_FEC_BLOCKS and the modulation/code-rate cells-per-FEC-block, not itself a literal L1 bitstream field."}
+                {"name": "MODE", "offset": "0x00", "format": "enum", "enum_values": {"NONE": 0, "CTI": 1, "HTI": 2}, "reset": "CTI", "writable_by": "l1", "c_source": "lib/framing/plp_time_deinterleaver.h:PlpTimeDeinterleaverConfig::cti, ::hti", "notes": "Wired from l1_status.TI_MODE; latched at reset. HTI is the intra-Subframe HTI (no CDL, no inter-Subframe interleaving). Value 3 sets CFG_INVALID."},
+                {"name": "BLOCK_CELLS", "offset": "0x04", "format": "uint32", "reset": 0, "writable_by": "l1", "c_source": "lib/framing/plp_time_deinterleaver.h:PlpTimeDeinterleaverConfig::block_cells", "notes": "Ncells, cells per FEC Block (Table 6.14), derived from MODULATION and CODEWORD_LENGTH_SHORT; latched at reset. 0 or above 32768 sets CFG_INVALID. Also the Cell de-interleaver's Ncells."},
+                {"name": "CTI_ROWS", "offset": "0x08", "format": "uint32", "reset": 0, "writable_by": "l1", "c_source": "lib/framing/plp_time_deinterleaver.h:PlpTimeDeinterleaverConfig::cti_rows", "notes": "Nrows of the CTI (Table 9.26 from L1D_plp_CTI_depth, as ofdm::cti_num_rows()); latched at reset. Read in CTI mode only: outside 2..1024 sets CFG_INVALID. The delay-line RAM is sized for 1024 rows at synthesis (33.5 Mbit at 64-bit cells, see hdl/docs/synth_baseline.md)."},
+                {"name": "CFG_INVALID", "offset": "0x0C", "format": "bool", "reset": false, "writable_by": "status", "c_source": "hdl/rtl/ofdm/time_deinterleaver.v:cfg_invalid", "notes": "The latched configuration is one the C++ refuses; every cell is then accepted and discarded."},
+                {"name": "SIGNALLING_INVALID", "offset": "0x10", "format": "bool", "reset": false, "writable_by": "status", "c_source": "hdl/rtl/ofdm/time_deinterleaver.v:signalling_invalid", "notes": "Sticky. A Subframe's L1-Detail values were ones a transmitter cannot send (CTI C < 0, an HTI TI Block of no or too many FEC Blocks, the Cell de-interleaver with a size it cannot take); that Subframe was skipped."},
+                {"name": "CAPACITY_EXCEEDED", "offset": "0x14", "format": "bool", "reset": false, "writable_by": "status", "c_source": "hdl/rtl/ofdm/time_deinterleaver.v:capacity_exceeded", "notes": "Sticky. An HTI TI Block does not fit the synthesized TI Block RAM (MAX_TI_CELLS); the Subframe was skipped. An RTL limit, not one of the C++."},
+                {"name": "RESYNCS", "offset": "0x18", "format": "uint32", "reset": 0, "writable_by": "status", "c_source": "hdl/rtl/ofdm/time_deinterleaver.v:resyncs", "notes": "16-bit count of CTI restarts after the first: a Subframe's L1D_plp_CTI_start_row disagreed with the commutator (a missed Subframe)."}
             ]
         },
         "freq_deinterleaver": {
             "base_address": "0xE000",
             "registers": [
-                {"name": "FFT_SIZE", "offset": "0x00", "format": "enum", "enum_values": {"FFT_8K": 0, "FFT_16K": 1, "FFT_32K": 2}, "reset": "FFT_8K", "writable_by": "l1", "c_source": "lib/ofdm/freq_deinterleaver.h:FreqDeinterleaverConfig::fft_size", "notes": "Wired from l1_status.FFT_SIZE. Selects one of exactly 3 precomputed permutation ROMs (n in {6913,13825,27649}) -- see the HDL port plan's frequency-deinterleaver note."},
-                {"name": "NUM_ACTIVE_CARRIERS", "offset": "0x04", "format": "uint32", "reset": 6913, "writable_by": "l1", "c_source": "lib/ofdm/freq_deinterleaver.h:FreqDeinterleaverConfig::num_active_carriers", "notes": "Wired from l1_status.NUM_ACTIVE_CARRIERS."}
+                {"name": "FFT_SIZE", "offset": "0x00", "format": "enum", "enum_values": {"FFT_8K": 8192, "FFT_16K": 16384, "FFT_32K": 32768}, "reset": "FFT_8K", "writable_by": "l1", "c_source": "lib/ofdm/freq_deinterleaver.h:FreqDeinterleaverConfig::fft_size", "notes": "Mmax of Table 7.11 as the literal size (the sequencer converts l1_status.FFT_SIZE, as for fft_engine); latched at reset. Any other value uses 8K and sets FFT_SIZE_INVALID. The addresses are generated by the Section 7.3 LFSRs, not read from ROMs. The symbol's data-cell count and index l arrive with each symbol on TUSER, not as registers."},
+                {"name": "FFT_SIZE_INVALID", "offset": "0x04", "format": "bool", "reset": false, "writable_by": "status", "c_source": "hdl/rtl/ofdm/freq_deinterleaver.v:cfg_fft_size_invalid"},
+                {"name": "SYMBOL_INVALID", "offset": "0x08", "format": "bool", "reset": false, "writable_by": "status", "c_source": "hdl/rtl/ofdm/freq_deinterleaver.v:symbol_invalid", "notes": "Sticky. A symbol arrived with 0 data cells or more than the FFT size; it was dropped through its TLAST."}
             ]
         },
         "ldpc_decoder": {
