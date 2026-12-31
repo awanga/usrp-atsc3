@@ -157,7 +157,8 @@ ATSC 3.0 FEC Decoder Block
 LDPC and BCH decoder for ATSC 3.0.
 
 Input: Soft LLR values from demapper
-Output: Decoded bits
+Output: LDPC information bits, Kldpc per codeword (the BCH codeword, not
+BCH-decoded), packed MSB first into Kldpc/8 bytes
 
 AXI4-S: TDATA=int8(LLR) TVALID TREADY TLAST(codeword)
 )doc";

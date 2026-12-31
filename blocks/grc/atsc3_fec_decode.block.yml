@@ -87,6 +87,7 @@ documentation: |-
     reset_stats(): Reset statistics counters
 
   Input: Soft LLR values (int8_t)
-  Output: Decoded information bits (uint8_t)
+  Output: LDPC information bits, Kldpc per codeword (the BCH codeword, not
+  BCH-decoded), packed MSB first into Kldpc/8 bytes (uint8_t)
 
 file_format: 1
