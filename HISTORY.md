@@ -1523,3 +1523,19 @@ below holds the same bit-exact bar against its C++ reference.
   PLP 16 BCH-ok 23 + 14 FEC Blocks, unchanged), HDL benches
   constellation_demapper, ofdm_frontend_tb, fec_chain_tb on Icarus and
   Verilator. RTL unchanged (the scale is `cfg_llr_scale_q16`).
+
+## 2026-12-31 — Float LDPC check messages no longer clamped to +-127
+
+- At the user's request. The float min-sum clamped each new check message
+  to the +-127 of the int8 inputs; where shortened bits enter at 127 the
+  VN->CN messages outgrow that, and the clamp stalled L1 blocks (3/15,
+  known bits at 127: 50 iterations unconverged vs 3 for the int16 fxp path).
+  Unused clamp helpers removed. New `FloatPathMatchesFixedPointAtUnitScale`
+  (min_sum_scale 1.0: both paths exact min-sum, must agree on iterations
+  and bits) failed before. `L1FecDecoderTest.LdpcUsesTheArithmeticOfTheBuild`
+  became `DecodesRepetitionBlockNearThreshold`: at scale 1.0 the paths are
+  now indistinguishable from L1FecDecoder's outputs, so it checks the block
+  decodes in both builds (failed in float on the old code).
+- Checks: float build every label but hw/benchmark 870/870; fxp unit 817.
+  fxp non-unit suites not rerun (fxp LDPC path unchanged; RTL golden
+  `ldpc_decoder_gen` uses it).

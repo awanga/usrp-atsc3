@@ -58,8 +58,8 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   Frame; register map `l1_status` cites removed `l1_decoder.h` (DVB-T2
   L1Pre/L1Post stand-in): redo at 9.13 (approval).
 - Demapper LLRs are 1/8 nat per LSB since 2026-12-31 (QPSK 2/15 now
-  decodes at -4.6 dB cell SNR, was ~-2.2). Float LDPC clamps check
-  messages to +-127 (the fxp path does not); it loses L1 repetition blocks.
+  decodes at -4.6 dB cell SNR, was ~-2.2). GR `fec_decode` block still
+  decodes LDPC in float in the fxp build.
 - ch25 PLP0 (LDM core, QPSK 9/15) is below threshold (core SINR ~2.2
   dB); ch33 PLP0/1 (64/256-QAM 11/15) far below: only PLP 16 decodes.
 - ch25/ch33 captures (62b348e) are TVRX2 + UHD 4.8 (`core:hw`), not TVRX +
