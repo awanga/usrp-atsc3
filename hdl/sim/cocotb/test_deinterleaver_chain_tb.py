@@ -1,23 +1,29 @@
 # SPDX-License-Identifier: MPL-2.0
 # SPDX-FileCopyrightText: 2026 Alfred Wanga
 #
-"""Integration testbench: freq_deinterleaver -> time_deinterleaver
-(tb/deinterleaver_chain_tb.v), one PLP taking every data cell.
+"""Integration testbench: freq_deinterleaver -> plp_cell_extractor ->
+time_deinterleaver (tb/deinterleaver_chain_tb.v), one non-dispersed PLP
+taking data cells PLP_START .. PLP_START + PLP_SIZE - 1 of each Subframe.
 
 Stimulus: numbered cells (each carries its transmit index) after tail
 filler, through a transmitter CTI model (test_time_deinterleaver.SpecCti,
-from A/322 7.1.4), cut into 8K symbols of 600 data cells, four to a
-Subframe, and each symbol frequency-interleaved with the inverse of the
-lib permutation for its index l (l restarts at 0 each Subframe, so G
+from A/322 7.1.4), placed at the PLP's cells of each Subframe with other
+filler cells (another PLP's, as far as this one is concerned) around
+them, cut into 8K symbols of 600 data cells, four to a Subframe, and
+each symbol frequency-interleaved with the inverse of the lib
+permutation for its index l (l restarts at 0 each Subframe, so G
 restarts). Two Subframes, the second's begin carrying the 9.3 fields for
 where it starts.
 
-Reference: the C++ chain, freq_deinterleaver_gen then
-time_deinterleaver_gen (both link the real atsc3_lib), bit-exact on every
-output cell with TUSER and TLAST; independently, the cells come out as
-transmit indices 0, 1, 2, ... in order, which only holds if both blocks
-undo the transmitter. Status checked: link beats equal the cells sent,
-resyncs equals the C++ count (0), no config, symbol or signalling flag.
+Reference: the C++ chain, freq_deinterleaver_gen then the PLP's cells
+(A/322 9.3 L1D_plp_start / L1D_plp_size, sliced here) then
+time_deinterleaver_gen (both CLIs link the real atsc3_lib), bit-exact on
+every output cell with TUSER and TLAST; independently, the cells come out
+as transmit indices 0, 1, 2, ... in order, which only holds if all three
+blocks undo the transmitter (a leaked filler cell breaks it). Status
+checked: link beats equal the data cells sent, PLP beats the PLP's cells,
+resyncs equals the C++ count (0), no config, symbol, signalling or
+short-Subframe flag.
 
 Clock ratio: the source offers one cell per RATIO = 16 clocks (6.25
 Mcells/s at the 100 MHz nominal clock, above the data-cell rate of any 6
@@ -46,23 +52,31 @@ SUBFRAMES = 2
 ROWS = 16
 BLOCK = 150
 TAIL = 60
-NBLOCKS = 30
+NBLOCKS = 22
 SF_CELLS = CELLS * SYMBOLS
 TOTAL = SF_CELLS * SUBFRAMES
+PLP_START = 300
+PLP_SIZE = 1800
+PLP_TOTAL = PLP_SIZE * SUBFRAMES
 MODE_CTI = 1
 
 
 def build(seed):
     """-> (freq symbols [(l, cells)], begins [(cfbs, row)], time events)."""
     rnd = random.Random(seed)
-    flush = TOTAL - TAIL - NBLOCKS * BLOCK
+    flush = PLP_TOTAL - TAIL - NBLOCKS * BLOCK
     assert flush == ROWS * (ROWS - 1)  # the last cell out is the last data cell
     events = cti_events(
-        rnd, ROWS, BLOCK, TAIL, NBLOCKS, [k * SF_CELLS for k in range(SUBFRAMES)], flush
+        rnd, ROWS, BLOCK, TAIL, NBLOCKS, [k * PLP_SIZE for k in range(SUBFRAMES)], flush
     )
     begins = [v for kind, v in events if kind == "B"]
-    stream = [v for kind, v in events if kind == "C"]
-    assert len(begins) == SUBFRAMES and len(stream) == TOTAL
+    plp = [v for kind, v in events if kind == "C"]
+    assert len(begins) == SUBFRAMES and len(plp) == PLP_TOTAL
+    stream = []
+    for k in range(SUBFRAMES):
+        cells = [0xF111E00000000000 | (k * SF_CELLS + i) for i in range(SF_CELLS)]
+        cells[PLP_START : PLP_START + PLP_SIZE] = plp[k * PLP_SIZE : (k + 1) * PLP_SIZE]
+        stream += cells
     # out[p] = in[perm[p]] for symbol l: invert it so the receiver gets
     # the stream back.
     perms = fdi_golden(FFT, [(sym, list(range(CELLS))) for sym in range(SYMBOLS)])
@@ -84,6 +98,8 @@ async def reset_dut(dut):
     dut.cfg_block_cells.value = BLOCK
     dut.cfg_cti_rows.value = ROWS
     dut.cfg_sf_cells.value = SF_CELLS
+    dut.cfg_plp_start.value = PLP_START
+    dut.cfg_plp_size.value = PLP_SIZE
     dut.s_axis_tvalid.value = 0
     dut.s_axis_tdata.value = 0
     dut.s_axis_tlast.value = 0
@@ -160,7 +176,11 @@ async def cti_plp_over_two_subframes(dut):
     # Reference chain, and the spec check on it.
     fdi_out = fdi_golden(FFT, symbols)
     link = [c for cells in fdi_out for c in cells]
-    assert link == [v for kind, v in events if kind == "C"], "stimulus does not invert"
+    plp = []
+    for k in range(SUBFRAMES):
+        sf = link[k * SF_CELLS : (k + 1) * SF_CELLS]
+        plp += sf[PLP_START : PLP_START + PLP_SIZE]
+    assert plp == [v for kind, v in events if kind == "C"], "stimulus does not invert"
     golden, resyncs = tdi_golden(MODE_CTI, BLOCK, ROWS, events)
     assert indices_of(golden) == list(range(NBLOCKS * BLOCK))
 
@@ -171,9 +191,11 @@ async def cti_plp_over_two_subframes(dut):
     cocotb.start_soon(begins(dut, fields))
     budget = TOTAL * (RATIO + 8) + SUBFRAMES * SYMBOLS * 4 * FFT + 20000
     await with_timeout(source(dut, symbols, stats), budget * 10, "ns")
-    for _ in range(20000):
+    # The last Subframe's cells past the PLP leave the freq de-interleaver
+    # after the PLP's last cell has gone through.
+    for _ in range(40000):
         await RisingEdge(dut.clk)
-        if len(out) >= len(golden):
+        if len(out) >= len(golden) and int(dut.link_beats.value) >= TOTAL:
             break
     for _ in range(50):
         await RisingEdge(dut.clk)
@@ -183,6 +205,7 @@ async def cti_plp_over_two_subframes(dut):
     for k, (got, exp) in enumerate(zip(out, golden)):
         assert got == exp, f"cell {k}: expected {exp}, got {got}"
     assert int(dut.link_beats.value) == TOTAL
+    assert int(dut.plp_beats.value) == PLP_TOTAL
     assert int(dut.resyncs.value) == resyncs == 0
     for flag in (
         "fdi_fft_size_invalid",
@@ -190,5 +213,6 @@ async def cti_plp_over_two_subframes(dut):
         "tdi_cfg_invalid",
         "signalling_invalid",
         "capacity_exceeded",
+        "subframe_short",
     ):
         assert int(getattr(dut, flag).value) == 0, f"{flag} raised"

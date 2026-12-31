@@ -813,7 +813,11 @@ MUTANTS = [
         file="framing/plp_cell_extractor.v",
         find="wire in_range = active && idx >= first && idx < stop;",
         replace="wire in_range = active && idx >= first && idx <= stop;",
-        killers=["sim:plp_cell_extractor", "formal:plp_cell_extractor"],
+        killers=[
+            "sim:plp_cell_extractor",
+            "formal:plp_cell_extractor",
+            "bench:deinterleaver_chain_tb",
+        ],
     ),
     dict(
         name="pce_tlast_one_late",

@@ -151,6 +151,7 @@ INTEGRATION = {
     "deinterleaver_chain_tb": (
         [
             "ofdm/freq_deinterleaver.v",
+            "framing/plp_cell_extractor.v",
             "ofdm/time_deinterleaver.v",
             "ofdm/cti_deinterleaver.v",
             "ofdm/cell_deinterleaver.v",
