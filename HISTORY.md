@@ -1503,3 +1503,23 @@ below holds the same bit-exact bar against its C++ reference.
   at cell SNR <= -3 dB and mostly zero in float, so QPSK 2/15 does not
   decode below about -2 dB (fxp) or -3 dB (float; it failed at -5.2 dB)
   (open; a demapper scaling change).
+
+## 2026-12-31 — L1 LDPC in fixed point; demapper LLRs in 1/8 nat
+
+- At the user's request `L1FecDecoder` also sets `use_fixed_point` in the
+  fxp build (0235323). Its test uses an L1-Detail Mode 1 block (mostly
+  repeated parity) that the integer path decodes and the float path does
+  not: float min-sum clamps check messages to +-127, the integer path
+  keeps them in int16 (12/12 vs 0/12 blocks at that noise level).
+- LLR scaling change approved by the user (5c13428). The uniform slicer
+  emitted x/nv, 1/(4a) of the max-log LLR (2.8 nats per LSB for QPSK);
+  now every path emits max-log LLRs in 1/8 nat (`kLlrFracBits`). Chosen by
+  a BPSK-AWGN sweep of the integer LDPC (16200-bit, rates 2/15, 7/15,
+  13/15, 30 random codewords per point): 50 % points flat for 1/4..1/16
+  nat, 1 nat ~0.4 dB worse, 1/32 nat loses at 13/15 (clips at 4 nats).
+  QPSK 2/15 now decodes at -4.6 dB cell SNR (was ~-2.2 dB).
+- Checks: unit float 814 / fxp 816, all other ctest labels but hw and
+  benchmark (float 55, fxp 53), IQ replay both builds (L1 on every frame,
+  PLP 16 BCH-ok 23 + 14 FEC Blocks, unchanged), HDL benches
+  constellation_demapper, ofdm_frontend_tb, fec_chain_tb on Icarus and
+  Verilator. RTL unchanged (the scale is `cfg_llr_scale_q16`).
