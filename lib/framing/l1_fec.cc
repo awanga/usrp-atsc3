@@ -176,6 +176,9 @@ L1FecDecoder::L1FecDecoder() : bch_(fec::get_atsc3_bch_config(CodeRate::RATE_3_1
     // 0.75 normalization then costs 3-4 dB (L1-Basic Mode 3) or more
     // (L1-Detail Mode 3 failed at +7 dB in AWGN; see ldpc_decoder.h).
     c.min_sum_scale = 1.0f;
+#ifdef ATSC3_FIXED_POINT
+    c.use_fixed_point = true;  // the integer path hdl/rtl/fec/ldpc_decoder.v ports
+#endif
     c.code_rate = CodeRate::RATE_3_15;
     ldpc_3_15_ = std::make_unique<fec::LdpcDecoder>(c);
     c.code_rate = CodeRate::RATE_6_15;
