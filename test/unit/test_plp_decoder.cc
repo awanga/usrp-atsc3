@@ -387,6 +387,65 @@ TEST(PlpDecoderTest, NoTimeInterleavingWithLdmCore) {
     EXPECT_EQ(rx.bad, 0u);
 }
 
+// LDPC runs the arithmetic of the build: in the fixed-point build the
+// integer min-sum path (LdpcConfig::use_fixed_point) that
+// hdl/rtl/fec/ldpc_decoder.v ports, else the float one. Near threshold the
+// two paths take different numbers of iterations on the same block, which
+// tells them apart.
+TEST(PlpDecoderTest, LdpcUsesTheArithmeticOfTheBuild) {
+#ifdef ATSC3_FIXED_POINT
+    constexpr bool kFixed = true;
+#else
+    constexpr bool kFixed = false;
+#endif
+    constexpr float kLowSnr = 0.7f;  // -1.5 dB per cell
+#ifdef ATSC3_FIXED_POINT
+    constexpr auto kLowWeight = static_cast<ofdm::cell_weight_t>(kLowSnr * 65536.0f);
+#else
+    constexpr ofdm::cell_weight_t kLowWeight = kLowSnr;
+#endif
+    Transmitter tx(11);
+    const auto blk = tx.block();
+    std::mt19937 rng(4);
+    std::normal_distribution<float> noise(0.0f, tx.scale() * std::sqrt(0.5f / kLowSnr));
+    std::vector<sample_t> cells;
+    for (const auto& c : blk) {
+        cells.push_back(from_complex_float(c + std::complex<float>(noise(rng), noise(rng))));
+    }
+    const std::vector<ofdm::cell_weight_t> weights(cells.size(), kLowWeight);
+
+    PlpDecoder d(base_config());
+    L1DetailPlp p;
+    p.fec_block_start = 0;
+    d.begin(p);
+    std::vector<FecBlockResult> got;
+    d.push(cells.data(), weights.data(), cells.size(),
+           [&](const uint8_t*, size_t, const FecBlockResult& r) { got.push_back(r); });
+    ASSERT_EQ(got.size(), 1u);
+
+    // The same block through the pieces, each tested in its own suite.
+    ofdm::DemapperConfig dc;
+    dc.modulation = config::Modulation::QPSK;
+    dc.code_rate = kRate;
+    dc.noise_variance = 1.0f;
+    std::vector<int8_t> llr(2 * kCells), codeword(2 * kCells);
+    ofdm::ConstellationDemapper(dc).demap_weighted(cells.data(), weights.data(), kCells,
+                                                   llr.data());
+    fec::BitDeinterleaver bits;
+    ASSERT_TRUE(bits.configure(kRate, config::Modulation::QPSK, kShort));
+    bits.deinterleave(llr.data(), codeword.data());
+    size_t iterations[2];
+    for (int fixed = 0; fixed < 2; fixed++) {
+        fec::LdpcConfig lc;
+        lc.code_rate = kRate;
+        lc.short_codeword = kShort;
+        lc.use_fixed_point = fixed != 0;
+        iterations[fixed] = fec::LdpcDecoder(lc).decode(codeword.data()).iterations_used;
+    }
+    ASSERT_NE(iterations[0], iterations[1]) << "this block does not separate the two paths";
+    EXPECT_EQ(got[0].ldpc_iterations, iterations[kFixed]);
+}
+
 }  // namespace
 }  // namespace framing
 }  // namespace atsc3

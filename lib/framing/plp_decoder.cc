@@ -126,6 +126,9 @@ PlpDecoder::PlpDecoder(const PlpDecoderConfig& config)
     fec::LdpcConfig lc;
     lc.code_rate = config_.code_rate;
     lc.short_codeword = config_.short_codeword;
+#ifdef ATSC3_FIXED_POINT
+    lc.use_fixed_point = true;  // the integer path hdl/rtl/fec/ldpc_decoder.v ports
+#endif
     ldpc_ = std::make_unique<fec::LdpcDecoder>(lc);
     PlpTimeDeinterleaverConfig tc;
     tc.block_cells = block_cells_;
