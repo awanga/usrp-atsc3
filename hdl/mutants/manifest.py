@@ -12,6 +12,7 @@ manifest cannot silently rot as the RTL changes.
   "bench:<bench>"   cocotb integration bench test_<bench>.py (Verilator)
   "formal:<job>"    hdl/formal/<job>.sby (smtbmc prove/cover tasks)
   "bmc:<job>"       hdl/formal/prove_pdr.sh --mutant <job> (bounded ABC bmc3)
+  "pdr:<job>"       hdl/formal/prove_pdr.sh <job> (the unbounded per-cone proof)
 
 Run with hdl/mutants/run_mutants.py.
 """
@@ -832,6 +833,28 @@ MUTANTS = [
         find="                    subframe_short <= 1'b1;",
         replace="                    subframe_short <= 1'b0;",
         killers=["sim:plp_cell_extractor", "formal:plp_cell_extractor"],
+    ),
+    # --- bit_deinterleaver -------------------------------------------------
+    dict(
+        name="bdi_column_boundary_strict",
+        file="fec/bit_deinterleaver.v",
+        find="if (ci < eta && mn1[ci*8 +: 8] <= gp) col1 = col1 + 1'b1;",
+        replace="if (ci < eta && mn1[ci*8 +: 8] < gp) col1 = col1 + 1'b1;",
+        killers=["sim:bit_deinterleaver", "pdr:bit_deinterleaver_q"],
+    ),
+    dict(
+        name="bdi_parity_interleave_one_early",
+        file="fec/bit_deinterleaver.v",
+        find="if (!ldpc_a && k_next > nouter) begin",
+        replace="if (!ldpc_a && k_next >= nouter) begin",
+        killers=["sim:bit_deinterleaver", "pdr:bit_deinterleaver_io"],
+    ),
+    dict(
+        name="bdi_short_block_accepted",
+        file="fec/bit_deinterleaver.v",
+        find="if (!over && wr == ninner - 1'b1) begin",
+        replace="if (!over) begin",
+        killers=["sim:bit_deinterleaver", "pdr:bit_deinterleaver_io"],
     ),
     # --- ldpc_decoder ------------------------------------------------------
     dict(

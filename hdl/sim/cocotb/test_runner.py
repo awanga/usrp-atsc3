@@ -129,6 +129,11 @@ BLOCKS = {
         [],
         {},
     ),
+    "bit_deinterleaver": (
+        ["fec/bit_deinterleaver.v"],
+        [],
+        {"GROUP_HEX": f'"{RTL / "fec" / "bit_group_order.hex"}"'},
+    ),
     "ldpc_decoder": (
         ["fec/ldpc_decoder.v"],
         [],

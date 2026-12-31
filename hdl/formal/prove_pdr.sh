@@ -23,7 +23,8 @@
 #   default   unbounded proof, one assertion at a time: each assertion's
 #             sequential cone (&cone) is proved on its own, PDR_PARALLEL
 #             (default 4) at once, by k-induction up to IND_FRAMES
-#             (default 8; base case by bmc3) or else PDR within PDR_TIMEOUT
+#             (default 8; base case by bmc3) within IND_TIMEOUT seconds
+#             (default 60) or else PDR within PDR_TIMEOUT
 #             seconds (default 1800); a cone left with no latches (its
 #             output a function of inputs only) is a SAT check instead,
 #             since ind and pdr reject a combinational network. PASS only
@@ -48,6 +49,9 @@
 #             while bmc3 found it in under two minutes.
 #
 # Work directory and log go under FORMAL_BUILD (default hdl/build/formal).
+# A job may set its own defaults for these variables in its .sby file, on
+# a line "# prove_pdr: NAME=value ..." (the environment still wins), so the
+# settings its proof needs stay with its model.
 #
 # Usage: hdl/formal/prove_pdr.sh [--bounded|--mutant] <job>   (e.g. bootstrap_detector)
 set -euo pipefail
@@ -63,6 +67,15 @@ build="${FORMAL_BUILD:-../build/formal}"
 mkdir -p "$build"
 workdir="$build/${job}_prove"
 log="$build/$job.prove_pdr.log"
+
+while read -r setting; do
+    name="${setting%%=*}"
+    case "$name" in
+        IND_FRAMES|IND_TIMEOUT|PDR_TIMEOUT|PDR_PARALLEL|BMC_FRAMES|BMC_TIMEOUT)
+            if [[ -z "${!name:-}" ]]; then export "$name=${setting#*=}"; fi ;;
+        *) echo "prove_pdr: unknown setting $setting in $job.sby" >&2; exit 1 ;;
+    esac
+done < <(sed -n 's/^# prove_pdr: //p' "$job.sby" | tr ' ' '\n' | grep -v '^$' || true)
 
 rm -rf "$workdir"
 # sby is only wanted for the AIG: its own `abc pdr` engine run would have
@@ -103,7 +116,7 @@ if [[ "$mode" == prove ]]; then
             fi
             return
         fi
-        ind="$(yosys-abc -c "$cone; ind -F $k -T 60" 2>&1)"
+        ind="$(yosys-abc -c "$cone; ind -F $k -T ${IND_TIMEOUT:-60}" 2>&1)"
         if grep -q 'Networks are equivalent' <<< "$ind"; then
             base="$(yosys-abc -c "$cone; bmc3 -F $k" 2>&1)"
             if grep -q "No output asserted in $k frames" <<< "$base"; then

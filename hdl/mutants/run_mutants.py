@@ -128,6 +128,24 @@ def check(ws, killer):
             # the proof depends on the mutated logic, but no trace was shown.
             return "KILLED (induction only, no counterexample within depth)"
         return "ERROR (see log)"
+    if kind == "pdr":
+        rc, out = run(
+            [str(ws / "formal" / "prove_pdr.sh"), target],
+            log,
+            env={"FORMAL_BUILD": str(ws / "formal_build")},
+            timeout=FORMAL_TIMEOUT,
+        )
+        if rc is None:
+            return "ERROR (timeout)"
+        if rc == 0:
+            return "SURVIVED"
+        if rc == 1 and "FAIL: counterexample" in out:
+            return "KILLED"
+        if rc == 2 and "UNDECIDED" in out:
+            # As formal's induction-only kill: the proof no longer closes,
+            # but PDR found no counterexample within its limit.
+            return "KILLED (not proved, no counterexample within PDR's limit)"
+        return "ERROR (see log)"
     if kind == "bmc":
         rc, out = run(
             [str(ws / "formal" / "prove_pdr.sh"), "--mutant", target],

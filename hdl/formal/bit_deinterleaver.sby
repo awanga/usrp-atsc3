@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 Alfred Wanga
+#
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+cover: mode cover
+cover: depth 40
+
+# prove: run through prove_pdr.sh (per-assertion cones, k-induction or
+# PDR): smtbmc k-induction on the whole model did not finish in 30 min
+# with z3 or yices.
+[engines]
+prove: abc pdr
+cover: smtbmc yices
+
+[script]
+# Stage 1: flatten the plain wrapper and expose the internal registers the
+# white-box checks need (see cordic.sby for why this replaces `bind`).
+read_verilog -formal -I. bit_deinterleaver.v
+read_verilog -formal -I. bit_deinterleaver_bare.v
+hierarchy -top bit_deinterleaver_bare
+# -norom: keep the eta and Table 6.8/6.9 cases as logic. As ROMs they are
+# memories, whose contents k-induction leaves free (see cp_removal.sby).
+proc -norom
+flatten
+expose -dff w:\dut.state w:\dut.wr w:\dut.over w:\dut.k w:\dut.g w:\dut.w w:\dut.t w:\dut.s w:\dut.gp w:\dut.rd_addr w:\dut.eta w:\dut.ldpc_a w:\dut.block_b w:\dut.ngroup w:\dut.kg w:\dut.qldpc w:\dut.ninner w:\dut.nouter w:\dut.n1 w:\dut.rem w:\dut.eta_n1 w:\dut.nr1 w:\dut.nr2 w:\dut.mn1 w:\dut.mnr2 w:\dut.c_idx
+expose w:\dut.col1 w:\dut.col2 w:\dut.row1 w:\dut.row2
+write_verilog gen_bit_deinterleaver_bare.v
+
+# Stage 2: re-elaborate the generated module plus the formal top.
+design -reset
+read_verilog -formal -I. gen_bit_deinterleaver_bare.v
+read_verilog -formal -I. bit_deinterleaver_formal.v
+prep -top bit_deinterleaver_formal
+
+# The LLR RAM and the group-order ROM become free values: the harness
+# proves the write address is the beat index and the read address is the
+# lib's q(k) for whatever group position the ROM gives (assumed below
+# Ngroup, which bit_deinterleaver_gen checks when it writes the ROM).
+# Only those two, by name.
+cutpoint t:$mem_v2 n:*dut.mem* n:*dut.rom* %u %i
+# The variable part-selects (mn1[col1*8 +: 8]) are $shiftx cells, whose
+# out-of-range fill is x; the AIG for PDR takes no x: free values instead
+# (a superset, so sound for the proof).
+techmap t:$shiftx
+setundef -anyseq
+opt_clean
+
+[files]
+axi4s_types.vh ../rtl/include/axi4s_types.vh
+bit_deinterleaver.v ../rtl/fec/bit_deinterleaver.v
+bit_group_order.hex ../rtl/fec/bit_group_order.hex
+bit_deinterleaver_bare.v
+bit_deinterleaver_formal.v

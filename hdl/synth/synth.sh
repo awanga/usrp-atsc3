@@ -46,6 +46,7 @@ declare -A SOURCES=(
     [time_deinterleaver]="ofdm/time_deinterleaver.v ofdm/cti_deinterleaver.v ofdm/cell_deinterleaver.v"
     [channel_estimator]="channel/channel_estimator.v channel/linear_interp.v channel/h_average.v common/udiv_seq.v"
     [plp_cell_extractor]="framing/plp_cell_extractor.v"
+    [bit_deinterleaver]="fec/bit_deinterleaver.v"
     [ldpc_decoder]="fec/ldpc_decoder.v"
 )
 # Extra Yosys commands run after reading the sources, per top.
@@ -55,13 +56,14 @@ declare -A SETUP=(
     [fft_engine]="chparam -set TWIDDLE_HEX \"$RTL_DIR/ofdm/fft_twiddles.hex\" fft_engine;"
     [constellation_demapper]="chparam -set NUC2D_HEX \"$RTL_DIR/ofdm/nuc2d.hex\" constellation_demapper; chparam -set NUC1D_HEX \"$RTL_DIR/ofdm/nuc1d.hex\" constellation_demapper;"
     [pilot_extractor]="chparam -set CP_ROM_HEX \"$RTL_DIR/ofdm/pilot_cp_positions.hex\" pilot_extractor;"
+    [bit_deinterleaver]="chparam -set GROUP_HEX \"$RTL_DIR/fec/bit_group_order.hex\" bit_deinterleaver;"
     [ldpc_decoder]="chparam -set META_HEX \"$RTL_DIR/fec/ldpc_meta.hex\" -set CLASS_HEX \"$RTL_DIR/fec/ldpc_classes.hex\" -set ENTRY_HEX \"$RTL_DIR/fec/ldpc_entries.hex\" ldpc_decoder;"
 )
 TOPS=(axi4s_skid_buffer udiv_seq cordic bootstrap_detector line_excisor polyphase_fir
     timing_recovery cp_removal fft_engine freq_correction pilot_extractor
     complex_divider linear_interp h_average channel_estimator equalizer constellation_demapper
     freq_deinterleaver cell_deinterleaver cti_deinterleaver time_deinterleaver
-    plp_cell_extractor ldpc_decoder)
+    plp_cell_extractor bit_deinterleaver ldpc_decoder)
 [[ $# -gt 0 ]] && TOPS=("$@")
 
 pass=0
