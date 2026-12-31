@@ -25,15 +25,6 @@ namespace fec {
 
 namespace {
 
-// LLR magnitude limit to prevent overflow
-constexpr float LLR_MAX = 127.0f;
-constexpr float LLR_MIN = -127.0f;
-
-// Clamp LLR value to valid range
-inline float clamp_llr(float llr) {
-    return std::max(LLR_MIN, std::min(LLR_MAX, llr));
-}
-
 // Sign for min-sum: zero counts as positive (bit 0), as in the fixed-point
 // path. Returning 0 would zero every message of the check row.
 inline float sign(float x) {
@@ -103,13 +94,6 @@ inline int count_negatives_avx2(__m256 v) {
     return __builtin_popcount(mask);
 }
 
-// AVX2: Vectorized clamp to [-127, 127]
-inline __m256 clamp_llr_avx2(__m256 v) {
-    __m256 min_val = _mm256_set1_ps(-127.0f);
-    __m256 max_val = _mm256_set1_ps(127.0f);
-    return _mm256_max_ps(min_val, _mm256_min_ps(max_val, v));
-}
-
 #endif  // ATSC3_SIMD_AVX2
 
 #if defined(ATSC3_SIMD_SSSE3) || defined(ATSC3_SIMD_AVX2) || defined(ATSC3_SIMD_NATIVE)
@@ -140,13 +124,6 @@ inline float hmin_sse(__m128 v) {
 inline int count_negatives_sse(__m128 v) {
     int mask = _mm_movemask_ps(v);
     return __builtin_popcount(mask);
-}
-
-// SSE: Vectorized clamp to [-127, 127]
-inline __m128 clamp_llr_sse(__m128 v) {
-    __m128 min_val = _mm_set1_ps(-127.0f);
-    __m128 max_val = _mm_set1_ps(127.0f);
-    return _mm_max_ps(min_val, _mm_min_ps(max_val, v));
 }
 
 #endif  // ATSC3_SIMD_SSSE3
@@ -292,35 +269,6 @@ inline void find_two_min_and_sign(const float* values, size_t n, float& min1, fl
 
     // Sign product is negative if odd number of negatives
     sign_prod = (neg_count & 1) ? -1.0f : 1.0f;
-}
-
-// Vectorized clamp_llr for array
-inline void clamp_llr_array(float* values, size_t n) {
-#if defined(ATSC3_SIMD_AVX2)
-    size_t i = 0;
-    for (; i + 8 <= n; i += 8) {
-        __m256 v = _mm256_loadu_ps(&values[i]);
-        v = clamp_llr_avx2(v);
-        _mm256_storeu_ps(&values[i], v);
-    }
-    for (; i < n; ++i) {
-        values[i] = clamp_llr(values[i]);
-    }
-#elif defined(ATSC3_SIMD_SSSE3)
-    size_t i = 0;
-    for (; i + 4 <= n; i += 4) {
-        __m128 v = _mm_loadu_ps(&values[i]);
-        v = clamp_llr_sse(v);
-        _mm_storeu_ps(&values[i], v);
-    }
-    for (; i < n; ++i) {
-        values[i] = clamp_llr(values[i]);
-    }
-#else
-    for (size_t i = 0; i < n; ++i) {
-        values[i] = clamp_llr(values[i]);
-    }
-#endif
 }
 
 }  // namespace
@@ -683,7 +631,12 @@ void LdpcDecoder::min_sum_iteration() {
             float this_sign = sign(vn_msgs[idx]);
             float msg_sign = sign_prod * this_sign;
             float msg_mag = (idx == min1_idx) ? min2 : min1;
-            float new_cn_msg = clamp_llr(msg_sign * msg_mag * scale);
+            // Not clamped to the +-127 of the int8 inputs: the magnitude is
+            // already bounded by the row's VN->CN messages, which grow past
+            // 127 where known (shortened) bits enter at 127. Capping it there
+            // cut messages below the APPs they come from and stalled L1
+            // blocks the fixed-point path (int16 messages) decodes.
+            float new_cn_msg = msg_sign * msg_mag * scale;
 
             // Update APP with delta (new - old). The APP is a sum of up to
             // degree+1 messages, so it is not clamped to the message range:

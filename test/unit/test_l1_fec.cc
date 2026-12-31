@@ -340,19 +340,11 @@ TEST(L1FecDecoderTest, PuncturedModesDecodeWellAboveCapacity) {
     EXPECT_GE(awgn_decodes(L1Kind::DETAIL, 3, 512, 3.0, 20), 19);
 }
 
-// LDPC runs the arithmetic of the build: in the fixed-point build the
-// integer min-sum path (LdpcConfig::use_fixed_point) that
-// hdl/rtl/fec/ldpc_decoder.v ports, else the float one. The paths part on
-// the L1-Detail Mode 1 block below, whose parity is mostly repeated: the
-// integer path keeps check messages above the +-127 that the float path
-// clamps them to, and decodes it; the float path does not (12 of 12 such
-// blocks against 0 of 12 when this test was written).
-TEST(L1FecDecoderTest, LdpcUsesTheArithmeticOfTheBuild) {
-#ifdef ATSC3_FIXED_POINT
-    constexpr bool kFixed = true;
-#else
-    constexpr bool kFixed = false;
-#endif
+// L1-Detail Mode 1, mostly repeated parity, near threshold: the shortened
+// bits enter LDPC at 127, so check messages must be able to grow past the
+// +-127 of the inputs. A decoder that clamps them there (the float path did)
+// loses such blocks (0 of 12 at this noise level, against 12 of 12).
+TEST(L1FecDecoderTest, DecodesRepetitionBlockNearThreshold) {
     L1FecParams p;
     ASSERT_TRUE(l1_fec_params(L1Kind::DETAIL, 1, 2136, &p));
     std::mt19937 rng(1);
@@ -369,7 +361,8 @@ TEST(L1FecDecoderTest, LdpcUsesTheArithmeticOfTheBuild) {
     }
     L1FecDecoder dec;
     std::vector<uint8_t> out(2136);
-    EXPECT_EQ(dec.decode(p, llr.data(), out.data()) && out == info, kFixed);
+    ASSERT_TRUE(dec.decode(p, llr.data(), out.data()));
+    EXPECT_EQ(out, info);
 }
 
 TEST(L1FecDecoderTest, UncorrectableBlockFails) {

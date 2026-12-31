@@ -709,6 +709,64 @@ TEST(LdpcDecoderTest, FixedPointHonoursMinSumScale) {
     EXPECT_EQ(decoded(0.75f), 0);
 }
 
+// At min_sum_scale 1.0 both paths run exact min-sum on the int8 inputs (the
+// fixed-point (4m + 2) >> 2 gives m back; float holds the integers exactly),
+// so unless int16 saturates they must agree on every iteration. Check
+// messages outgrow the +-127 of the inputs where known (shortened) bits enter
+// at 127: L1-like blocks (A/322 6.5.2), a 3/15 one with every parity bit sent
+// and the 6/15 punctured one of FixedPointHonoursMinSumScale. Also 2/15 near
+// threshold on BPSK-AWGN LLRs in 1/8 nat (mean 16 / s^2, sd 16 / s at -5.5 dB).
+TEST(LdpcDecoderTest, FloatPathMatchesFixedPointAtUnitScale) {
+    struct Case {
+        config::CodeRate rate;
+        size_t noisy_info;     // later information bits are known zeros
+        size_t parity_stride;  // one parity bit in parity_stride sent, the rest LLR 0
+        double mean, sd;       // channel LLR of a 0 bit
+    };
+    const Case cases[] = {{config::CodeRate::RATE_3_15, 2304, 1, 40.0, 46.0},
+                          {config::CodeRate::RATE_6_15, 680, 9, 20.0, 10.0},
+                          {config::CodeRate::RATE_2_15, 2160, 1, 4.51, 8.49}};
+    for (const Case& k : cases) {
+        LdpcConfig c;
+        c.short_codeword = true;
+        c.code_rate = k.rate;
+        c.min_sum_scale = 1.0f;
+        LdpcDecoder flt(c);
+        c.use_fixed_point = true;
+        LdpcDecoder fxp(c);
+        const size_t kinfo = get_ldpc_info_bits(true, k.rate);
+        for (unsigned t = 0; t < 5; t++) {
+            std::mt19937 rng(t);
+            std::vector<uint8_t> info(kinfo, 0), cw(16200);
+            for (size_t i = 0; i < k.noisy_info; i++) {
+                info[i] = static_cast<uint8_t>(rng() & 1);
+            }
+            ASSERT_TRUE(fec::ldpc_encode(k.rate, true, info.data(), cw.data()));
+            std::normal_distribution<double> noise(k.mean, k.sd);
+            std::vector<int8_t> llr(16200);
+            for (size_t i = 0; i < cw.size(); i++) {
+                double v = 0.0;
+                if (i < k.noisy_info) {
+                    v = noise(rng);
+                } else if (i < kinfo) {
+                    v = 127.0;
+                } else if ((i - kinfo) % k.parity_stride == 0) {
+                    v = noise(rng);
+                }
+                v = cw[i] ? -v : v;
+                llr[i] = static_cast<int8_t>(std::lround(std::max(-127.0, std::min(127.0, v))));
+            }
+            const LdpcResult a = flt.decode(llr.data());
+            const LdpcResult b = fxp.decode(llr.data());
+            const std::string what =
+                "rate " + std::to_string(static_cast<int>(k.rate)) + " block " + std::to_string(t);
+            EXPECT_EQ(a.iterations_used, b.iterations_used) << what;
+            EXPECT_EQ(a.converged, b.converged) << what;
+            EXPECT_EQ(a.decoded_bits, b.decoded_bits) << what;
+        }
+    }
+}
+
 TEST(LdpcDecoderTest, FixedPointAllCodeRates) {
     // Test fixed-point decoder works for all code rates
     std::vector<config::CodeRate> rates = {
