@@ -67,3 +67,6 @@ target_link_libraries(time_deinterleaver_gen atsc3_lib)
 
 add_executable(cell_deinterleaver_gen cell_deinterleaver_gen.cc)
 target_link_libraries(cell_deinterleaver_gen atsc3_lib)
+
+add_executable(ldpc_decoder_gen ldpc_decoder_gen.cc)
+target_link_libraries(ldpc_decoder_gen atsc3_lib)

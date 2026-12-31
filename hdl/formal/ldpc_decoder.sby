@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 Alfred Wanga
+#
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+cover: mode cover
+depth 36
+# SBY 0.68 crashes replaying an ABC witness of this model into a trace
+# (assert pos == sig.width), which turns a FAIL into an ERROR: report the
+# result without the trace. Trace a failure with `smtbmc yices` instead.
+bmc: aigsmt none
+
+[engines]
+bmc: abc bmc3
+cover: smtbmc yices
+
+[script]
+# Stage 1: flatten the plain wrapper and expose the internal registers and
+# memory-port signals the white-box checks need (see cordic.sby for why
+# this replaces `bind`).
+read_verilog -formal -I. ldpc_decoder.v
+read_verilog -formal -I. ldpc_decoder_bare.v
+hierarchy -top ldpc_decoder_bare
+proc
+flatten
+expose -dff w:\dut.state w:\dut.iter w:\dut.syn w:\dut.scale w:\dut.max_iter w:\dut.k_info w:\dut.m_rows w:\dut.m1_rows w:\dut.q1 w:\dut.q2 w:\dut.type_a w:\dut.class_base w:\dut.short_cw w:\dut.ninner w:\dut.cnt w:\dut.over w:\dut.converged w:\dut.j w:\dut.part w:\dut.c w:\dut.h w:\dut.e_base w:\dut.phase w:\dut.p w:\dut.iss_idx w:\dut.s1_valid w:\dut.s1_idx w:\dut.s1_ent w:\dut.s2_valid w:\dut.s2_idx w:\dut.s2_last w:\dut.deg w:\dut.p2_valid w:\dut.p2_wr_idx w:\dut.meta_rd w:\dut.class_rd w:\dut.entry_rd w:\dut.app_rd w:\dut.cn_rd
+expose w:\dut.app_we w:\dut.app_waddr w:\dut.app_wdata w:\dut.app_raddr w:\dut.cn_we w:\dut.cn_waddr w:\dut.cn_wdata w:\dut.cn_raddr w:\dut.class_addr
+write_verilog gen_ldpc_decoder_bare.v
+
+# Stage 2: re-elaborate the generated module plus the formal top.
+design -reset
+read_verilog -formal -I. gen_ldpc_decoder_bare.v
+read_verilog -formal -I. ldpc_decoder_formal.v
+prep -top ldpc_decoder_formal
+
+# The APP and CN memories and the meta, class and entry ROMs become free
+# values (see ldpc_decoder_formal.v); the row buffer stays a real memory.
+cutpoint n:*dut.app_mem* n:*dut.cn_mem* n:*dut.meta_rom* n:*dut.class_rom* n:*dut.entry_rom* %u %u %u %u t:$mem_v2 %i
+
+[files]
+axi4s_types.vh ../rtl/include/axi4s_types.vh
+ldpc_decoder.v ../rtl/fec/ldpc_decoder.v
+ldpc_meta.hex ../rtl/fec/ldpc_meta.hex
+ldpc_classes.hex ../rtl/fec/ldpc_classes.hex
+ldpc_entries.hex ../rtl/fec/ldpc_entries.hex
+ldpc_decoder_bare.v
+ldpc_decoder_formal.v

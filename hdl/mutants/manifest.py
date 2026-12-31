@@ -833,4 +833,35 @@ MUTANTS = [
         replace="                    subframe_short <= 1'b0;",
         killers=["sim:plp_cell_extractor", "formal:plp_cell_extractor"],
     ),
+    # --- ldpc_decoder ------------------------------------------------------
+    dict(
+        name="ldpc_scale_3_as_2",
+        file="fec/ldpc_decoder.v",
+        find="(scale == 3'd3) ? {2'd0, mag_p2, 1'b0} + {3'd0, mag_p2} :",
+        replace="(scale == 3'd3) ? {2'd0, mag_p2, 1'b0} :",
+        killers=["sim:ldpc_decoder", "formal:ldpc_decoder"],
+    ),
+    dict(
+        name="ldpc_min2_never_lowered",
+        file="fec/ldpc_decoder.v",
+        find="end else if (mag2 < min2) begin",
+        replace="end else if (1'b0) begin",
+        killers=["sim:ldpc_decoder", "formal:ldpc_decoder"],
+    ),
+    dict(
+        name="ldpc_check_pass_always_passes",
+        file="fec/ldpc_decoder.v",
+        find="if (neg_par ^ app_rd[APP_W-1]) begin",
+        replace="if (1'b0) begin",
+        killers=["sim:ldpc_decoder", "formal:ldpc_decoder"],
+    ),
+    # Saturation at -32768 is out of the sim's reach (int8 inputs): formal
+    # only, where APP_W = 8 and the reads are free.
+    dict(
+        name="ldpc_saturation_asymmetric",
+        file="fec/ldpc_decoder.v",
+        find="localparam signed [APP_W+1:0] SAT_LO = -((1 <<< (APP_W - 1)) - 1);",
+        replace="localparam signed [APP_W+1:0] SAT_LO = -(1 <<< (APP_W - 1));",
+        killers=["formal:ldpc_decoder"],
+    ),
 ]

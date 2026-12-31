@@ -129,6 +129,15 @@ BLOCKS = {
         [],
         {},
     ),
+    "ldpc_decoder": (
+        ["fec/ldpc_decoder.v"],
+        [],
+        {
+            "META_HEX": f'"{RTL / "fec" / "ldpc_meta.hex"}"',
+            "CLASS_HEX": f'"{RTL / "fec" / "ldpc_classes.hex"}"',
+            "ENTRY_HEX": f'"{RTL / "fec" / "ldpc_entries.hex"}"',
+        },
+    ),
     "plp_cell_extractor": (["framing/plp_cell_extractor.v"], [], {"BEGIN_W": 16}),
     "constellation_demapper": (
         ["ofdm/constellation_demapper.v"],
