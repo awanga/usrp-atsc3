@@ -154,7 +154,7 @@ Returns:
 [[maybe_unused]] static const char* DOC_FEC_DECODE = R"doc(
 ATSC 3.0 FEC Decoder Block
 
-LDPC and BCH decoder for ATSC 3.0.
+LDPC decoder for ATSC 3.0.
 
 Input: Soft LLR values from demapper
 Output: LDPC information bits, Kldpc per codeword (the BCH codeword, not
