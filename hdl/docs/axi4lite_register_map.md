@@ -1,12 +1,12 @@
 # OpenATSC3 HDL AXI4-Lite Register Map
 
-> Generated from `config/hdl_register_map.json` (v0.6.0) by `hdl/docs/generate_register_map.py`. Edit the JSON, not this file, and re-run the script.
+> Generated from `config/hdl_register_map.json` (v0.7.0) by `hdl/docs/generate_register_map.py`. Edit the JSON, not this file, and re-run the script.
 
 Source of truth for the RTL control plane's default-reset values and host/L1-sequencer write ownership. Generated doc: hdl/docs/axi4lite_register_map.md via hdl/docs/generate_register_map.py. See the HDL port plan for background.
 
 ## Conventions
 
-**Address layout:** One 0x1000-aligned region per block, in RTL signal-chain order (bootstrap detector through ALP demux). Register offsets within a region are 4-byte aligned.
+**Address layout:** One 0x1000-aligned region per block, in RTL signal-chain order (bootstrap detector through ALP demux) up to v0.6.0; regions for blocks added later are appended after the last (plp_cell_extractor 0x13000, bit_deinterleaver 0x14000) so no earlier address moves. Register offsets within a region are 4-byte aligned.
 
 **Write ownership (`writable_by`):**
 
@@ -266,15 +266,18 @@ Base address: `0xF000`
 
 | Register | Offset | Format | Reset | Writable by | Notes |
 |---|---|---|---|---|---|
-| `CODE_RATE` | `0x00` | enum | `RATE_7_15` | l1 | Wired from l1_status.CODE_RATE. Selects the per-rate sparse H-matrix ROM (non-spec placeholder matrices, see hdl/docs/placeholder_status.md). *(`lib/fec/ldpc_decoder.h:LdpcConfig::code_rate`)* |
-| `SHORT_CODEWORD` | `0x04` | bool | `0` | l1 | Wired from l1_status.CODEWORD_LENGTH_SHORT. *(`lib/fec/ldpc_decoder.h:LdpcConfig::short_codeword`)* |
-| `MAX_ITERATIONS` | `0x08` | uint32 | `50` | host | *(`lib/fec/ldpc_decoder.h:LdpcConfig::max_iterations`)* |
-| `EARLY_TERM_THRESHOLD` | `0x0C` | q1_15 | `0` (0.0) | host | 0 = disabled. *(`lib/fec/ldpc_decoder.h:LdpcConfig::early_term_threshold`)* |
-| `MIN_SUM_SCALE` | `0x10` | q1_15 | `24576` (0.75) | host | *(`lib/fec/ldpc_decoder.h:LdpcConfig::min_sum_scale`)* |
+| `CODE_RATE` | `0x00` | enum | `RATE_7_15` | l1 | Wired from l1_status.CODE_RATE. Latched at reset; 12..15 sets CFG_INVALID. Selects the code's parameters and A/322 Annex A addresses from ldpc_meta.hex / ldpc_classes.hex / ldpc_entries.hex (hdl/sim/golden/ldpc_decoder_gen, checked against the lib's H for every code). *(`lib/fec/ldpc_decoder.h:LdpcConfig::code_rate`)* |
+| `SHORT_CODEWORD` | `0x04` | bool | `0` | l1 | Wired from l1_status.CODEWORD_LENGTH_SHORT. Latched at reset. *(`lib/fec/ldpc_decoder.h:LdpcConfig::short_codeword`)* |
+| `MAX_ITERATIONS` | `0x08` | uint32 | `50` | host | Latched at reset. 1..255 (8 bits in the RTL, cfg_max_iter); 0 sets CFG_INVALID. The decoder stops at the first iteration whose hard decisions satisfy every check. *(`lib/fec/ldpc_decoder.h:LdpcConfig::max_iterations`)* |
+| `MIN_SUM_SCALE_Q2` | `0x10` | uint32 | `3` | host | The fixed-point decoder's min-sum scale in quarters, 1..4 (0.25 .. 1.0; reset 3 = 0.75, the C++ default; L1 uses 4). Latched at reset; 0 or 5..7 sets CFG_INVALID. Replaces the v0.6.0 Q1.15 MIN_SUM_SCALE: the C++ fixed-point path only uses lround(4 * scale), clamped to 1..4. *(`lib/fec/ldpc_decoder.cc:min_sum_iteration_fxp (lround(4 * LdpcConfig::min_sum_scale))`)* |
+| `CFG_INVALID` | `0x14` | bool | `0` | status | CODE_RATE, MIN_SUM_SCALE_Q2 or MAX_ITERATIONS out of range when last reset; the block then accepts and discards every LLR. *(`hdl/rtl/fec/ldpc_decoder.v:cfg_invalid`)* |
+| `BLOCK_LENGTH_ERROR` | `0x18` | bool | `0` | status | Sticky. A codeword (input up to TLAST) of other than Ninner LLRs arrived and was discarded whole. *(`hdl/rtl/fec/ldpc_decoder.v:block_length_error`)* |
 
 **Excluded fields** (present in the C++ config struct, deliberately not a register):
 
 - `use_fixed_point` — C++-only build-mode switch selecting between the float and int16 decoder paths; RTL is inherently the fixed-point path, so this doesn't apply.
+- `early_term_threshold` — Not ported: the C++'s float-only early-termination path (off by default, 0 = disabled). Offset 0x0C (EARLY_TERM_THRESHOLD up to v0.6.0) is reserved.
+- `num_unsatisfied_checks` — Not ported: the RTL's check pass stops at the first failing row. The per-codeword converged flag and iteration count go out on m_axis_tuser; the C++'s callers use only those.
 
 ### `bch_decoder`
 
@@ -313,6 +316,28 @@ Base address: `0x12000`
 - `reassembly_timeout_packets` — check_reassembly_timeouts() is unimplemented (no-op) in the golden model -- see hdl/docs/placeholder_status.md. No RTL timeout mechanism is built to match a reference that doesn't exist.
 - `MAX_REASSEMBLY_CONTEXTS` — static constexpr = 16, already a compile-time array bound (std::array<ReassemblyContext,16>) in the golden model -- synthesis-time constant, not a register.
 - `MAX_ALP_PACKET_SIZE` — static constexpr = 65535 -- synthesis-time constant, not a register.
+
+### `plp_cell_extractor`
+
+Base address: `0x13000`
+
+One non-dispersed PLP's cells per Subframe (A/322 9.3). L1D_plp_start, L1D_plp_size and whether the PLP is in the Subframe are per-Subframe begin-channel fields from the config sequencer, not registers.
+
+| Register | Offset | Format | Reset | Writable by | Notes |
+|---|---|---|---|---|---|
+| `SUBFRAME_SHORT` | `0x00` | bool | `0` | status | Sticky. A Subframe's begin arrived before the previous Subframe delivered all of the PLP's range (the Subframe had fewer data cells than L1D_plp_start + L1D_plp_size). *(`hdl/rtl/framing/plp_cell_extractor.v:subframe_short`)* |
+
+### `bit_deinterleaver`
+
+Base address: `0x14000`
+
+| Register | Offset | Format | Reset | Writable by | Notes |
+|---|---|---|---|---|---|
+| `CODE_RATE` | `0x00` | enum | `RATE_7_15` | l1 | Wired from l1_status.CODE_RATE. Latched at reset; 12..15 sets CFG_INVALID. Selects the Table 6.4 group order and the Type A/B code and block interleaver. *(`lib/fec/bit_deinterleaver.h:BitDeinterleaver (code_rate)`)* |
+| `MODULATION` | `0x04` | enum | `QPSK` | l1 | Wired from l1_status.MODULATION. Latched at reset; 12..15, or 1024/4096-QAM with SHORT_CODEWORD (A/322 Table 6.4 defines none), sets CFG_INVALID. *(`lib/fec/bit_deinterleaver.h:BitDeinterleaver (modulation)`)* |
+| `SHORT_CODEWORD` | `0x08` | bool | `0` | l1 | Wired from l1_status.CODEWORD_LENGTH_SHORT. Latched at reset. *(`lib/fec/bit_deinterleaver.h:BitDeinterleaver (short)`)* |
+| `CFG_INVALID` | `0x0C` | bool | `0` | status | An undefined configuration when last reset; the block then accepts and discards every LLR. *(`hdl/rtl/fec/bit_deinterleaver.v:cfg_invalid`)* |
+| `BLOCK_LENGTH_ERROR` | `0x10` | bool | `0` | status | Sticky. A FEC Block (input up to TLAST) of other than Ninner LLRs arrived and was discarded whole. *(`hdl/rtl/fec/bit_deinterleaver.v:block_length_error`)* |
 
 ## Explicitly out of scope
 

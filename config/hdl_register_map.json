@@ -2,9 +2,9 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "OpenATSC3 HDL AXI4-Lite Register Map",
     "description": "Source of truth for the RTL control plane's default-reset values and host/L1-sequencer write ownership. Generated doc: hdl/docs/axi4lite_register_map.md via hdl/docs/generate_register_map.py. See the HDL port plan for background.",
-    "version": "0.6.0",
+    "version": "0.7.0",
     "conventions": {
-        "address_layout": "One 0x1000-aligned region per block, in RTL signal-chain order (bootstrap detector through ALP demux). Register offsets within a region are 4-byte aligned.",
+        "address_layout": "One 0x1000-aligned region per block, in RTL signal-chain order (bootstrap detector through ALP demux) up to v0.6.0; regions for blocks added later are appended after the last (plp_cell_extractor 0x13000, bit_deinterleaver 0x14000) so no earlier address moves. Register offsets within a region are 4-byte aligned.",
         "writable_by": {
             "host": "Host-writable at any time via AXI4-Lite. Tuning/algorithm-select/test-override parameters not signaled by the ATSC 3.0 transmitter.",
             "l1": "Read-only to the host. Written internally by the config sequencer (not yet built) after L1-Pre/L1-Post decode (or computed from those fields). Reset value is the standalone-test default (see l1_status block) so each block is independently testable before the sequencer exists.",
@@ -58,9 +58,9 @@
             {"name": "L1POST_CRC_VALID", "offset": "0x40", "width": 1, "format": "bool", "reset": false, "writable_by": "l1", "c_source": "lib/framing/l1_decoder.h:L1Post::crc_valid"},
             {"name": "PLP_ID", "offset": "0x44", "width": 8, "format": "uint32", "reset": 0, "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::plp_id (active PLP only; multi-PLP out of scope)"},
             {"name": "PLP_TYPE", "offset": "0x48", "width": 8, "format": "enum", "enum_values": {"NON_DISPERSED": 0, "DISPERSED": 1}, "reset": "NON_DISPERSED", "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::plp_type"},
-            {"name": "MODULATION", "offset": "0x4C", "width": 8, "format": "enum", "enum_values": {"QPSK": 0, "QAM16": 1, "QAM64": 2, "QAM256": 3, "QAM1024": 4, "QAM4096": 5, "NUC_QPSK": 6, "NUC_16": 7, "NUC_64": 8, "NUC_256": 9, "NUC_1024": 10, "NUC_4096": 11}, "reset": "QPSK", "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::modulation; see known_default_inconsistencies", "consumers": ["constellation_demapper"]},
-            {"name": "CODE_RATE", "offset": "0x50", "width": 8, "format": "enum", "enum_values": {"RATE_2_15": 0, "RATE_3_15": 1, "RATE_4_15": 2, "RATE_5_15": 3, "RATE_6_15": 4, "RATE_7_15": 5, "RATE_8_15": 6, "RATE_9_15": 7, "RATE_10_15": 8, "RATE_11_15": 9, "RATE_12_15": 10, "RATE_13_15": 11}, "reset": "RATE_7_15", "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::code_rate", "consumers": ["constellation_demapper", "ldpc_decoder"]},
-            {"name": "CODEWORD_LENGTH_SHORT", "offset": "0x54", "width": 1, "format": "bool", "reset": false, "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::codeword_length (LONG=64800/false, SHORT=16200/true)", "consumers": ["ldpc_decoder", "bch_decoder"]},
+            {"name": "MODULATION", "offset": "0x4C", "width": 8, "format": "enum", "enum_values": {"QPSK": 0, "QAM16": 1, "QAM64": 2, "QAM256": 3, "QAM1024": 4, "QAM4096": 5, "NUC_QPSK": 6, "NUC_16": 7, "NUC_64": 8, "NUC_256": 9, "NUC_1024": 10, "NUC_4096": 11}, "reset": "QPSK", "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::modulation; see known_default_inconsistencies", "consumers": ["constellation_demapper", "bit_deinterleaver"]},
+            {"name": "CODE_RATE", "offset": "0x50", "width": 8, "format": "enum", "enum_values": {"RATE_2_15": 0, "RATE_3_15": 1, "RATE_4_15": 2, "RATE_5_15": 3, "RATE_6_15": 4, "RATE_7_15": 5, "RATE_8_15": 6, "RATE_9_15": 7, "RATE_10_15": 8, "RATE_11_15": 9, "RATE_12_15": 10, "RATE_13_15": 11}, "reset": "RATE_7_15", "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::code_rate", "consumers": ["constellation_demapper", "bit_deinterleaver", "ldpc_decoder"]},
+            {"name": "CODEWORD_LENGTH_SHORT", "offset": "0x54", "width": 1, "format": "bool", "reset": false, "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::codeword_length (LONG=64800/false, SHORT=16200/true)", "consumers": ["bit_deinterleaver", "ldpc_decoder", "bch_decoder"]},
             {"name": "TI_MODE", "offset": "0x58", "width": 8, "format": "enum", "enum_values": {"NONE": 0, "CTI": 1, "HTI": 2}, "reset": "CTI", "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::ti_mode", "consumers": ["time_deinterleaver"]},
             {"name": "TI_DEPTH", "offset": "0x5C", "width": 8, "format": "uint32", "reset": 0, "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::ti_depth (0-15)", "notes": "time_deinterleaver.CTI_ROWS is derived from it (Table 9.26)", "consumers": ["time_deinterleaver"]},
             {"name": "TI_NUM_BLOCKS", "offset": "0x60", "width": 16, "format": "uint32", "reset": 0, "writable_by": "l1", "c_source": "lib/config/atsc3_config.h:PlpConfig::ti_num_blocks", "consumers": []},
@@ -221,14 +221,17 @@
         "ldpc_decoder": {
             "base_address": "0xF000",
             "registers": [
-                {"name": "CODE_RATE", "offset": "0x00", "format": "enum", "enum_values": {"RATE_2_15": 0, "RATE_3_15": 1, "RATE_4_15": 2, "RATE_5_15": 3, "RATE_6_15": 4, "RATE_7_15": 5, "RATE_8_15": 6, "RATE_9_15": 7, "RATE_10_15": 8, "RATE_11_15": 9, "RATE_12_15": 10, "RATE_13_15": 11}, "reset": "RATE_7_15", "writable_by": "l1", "c_source": "lib/fec/ldpc_decoder.h:LdpcConfig::code_rate", "notes": "Wired from l1_status.CODE_RATE. Selects the per-rate sparse H-matrix ROM (non-spec placeholder matrices, see hdl/docs/placeholder_status.md)."},
-                {"name": "SHORT_CODEWORD", "offset": "0x04", "format": "bool", "reset": false, "writable_by": "l1", "c_source": "lib/fec/ldpc_decoder.h:LdpcConfig::short_codeword", "notes": "Wired from l1_status.CODEWORD_LENGTH_SHORT."},
-                {"name": "MAX_ITERATIONS", "offset": "0x08", "format": "uint32", "reset": 50, "writable_by": "host", "c_source": "lib/fec/ldpc_decoder.h:LdpcConfig::max_iterations"},
-                {"name": "EARLY_TERM_THRESHOLD", "offset": "0x0C", "format": "q1_15", "reset_float": 0.0, "reset": 0, "writable_by": "host", "c_source": "lib/fec/ldpc_decoder.h:LdpcConfig::early_term_threshold", "notes": "0 = disabled."},
-                {"name": "MIN_SUM_SCALE", "offset": "0x10", "format": "q1_15", "reset_float": 0.75, "reset": 24576, "writable_by": "host", "c_source": "lib/fec/ldpc_decoder.h:LdpcConfig::min_sum_scale"}
+                {"name": "CODE_RATE", "offset": "0x00", "format": "enum", "enum_values": {"RATE_2_15": 0, "RATE_3_15": 1, "RATE_4_15": 2, "RATE_5_15": 3, "RATE_6_15": 4, "RATE_7_15": 5, "RATE_8_15": 6, "RATE_9_15": 7, "RATE_10_15": 8, "RATE_11_15": 9, "RATE_12_15": 10, "RATE_13_15": 11}, "reset": "RATE_7_15", "writable_by": "l1", "c_source": "lib/fec/ldpc_decoder.h:LdpcConfig::code_rate", "notes": "Wired from l1_status.CODE_RATE. Latched at reset; 12..15 sets CFG_INVALID. Selects the code's parameters and A/322 Annex A addresses from ldpc_meta.hex / ldpc_classes.hex / ldpc_entries.hex (hdl/sim/golden/ldpc_decoder_gen, checked against the lib's H for every code)."},
+                {"name": "SHORT_CODEWORD", "offset": "0x04", "format": "bool", "reset": false, "writable_by": "l1", "c_source": "lib/fec/ldpc_decoder.h:LdpcConfig::short_codeword", "notes": "Wired from l1_status.CODEWORD_LENGTH_SHORT. Latched at reset."},
+                {"name": "MAX_ITERATIONS", "offset": "0x08", "format": "uint32", "reset": 50, "writable_by": "host", "c_source": "lib/fec/ldpc_decoder.h:LdpcConfig::max_iterations", "notes": "Latched at reset. 1..255 (8 bits in the RTL, cfg_max_iter); 0 sets CFG_INVALID. The decoder stops at the first iteration whose hard decisions satisfy every check."},
+                {"name": "MIN_SUM_SCALE_Q2", "offset": "0x10", "format": "uint32", "reset": 3, "writable_by": "host", "c_source": "lib/fec/ldpc_decoder.cc:min_sum_iteration_fxp (lround(4 * LdpcConfig::min_sum_scale))", "notes": "The fixed-point decoder's min-sum scale in quarters, 1..4 (0.25 .. 1.0; reset 3 = 0.75, the C++ default; L1 uses 4). Latched at reset; 0 or 5..7 sets CFG_INVALID. Replaces the v0.6.0 Q1.15 MIN_SUM_SCALE: the C++ fixed-point path only uses lround(4 * scale), clamped to 1..4."},
+                {"name": "CFG_INVALID", "offset": "0x14", "format": "bool", "reset": false, "writable_by": "status", "c_source": "hdl/rtl/fec/ldpc_decoder.v:cfg_invalid", "notes": "CODE_RATE, MIN_SUM_SCALE_Q2 or MAX_ITERATIONS out of range when last reset; the block then accepts and discards every LLR."},
+                {"name": "BLOCK_LENGTH_ERROR", "offset": "0x18", "format": "bool", "reset": false, "writable_by": "status", "c_source": "hdl/rtl/fec/ldpc_decoder.v:block_length_error", "notes": "Sticky. A codeword (input up to TLAST) of other than Ninner LLRs arrived and was discarded whole."}
             ],
             "excluded_fields": [
-                {"field": "use_fixed_point", "reason": "C++-only build-mode switch selecting between the float and int16 decoder paths; RTL is inherently the fixed-point path, so this doesn't apply."}
+                {"field": "use_fixed_point", "reason": "C++-only build-mode switch selecting between the float and int16 decoder paths; RTL is inherently the fixed-point path, so this doesn't apply."},
+                {"field": "early_term_threshold", "reason": "Not ported: the C++'s float-only early-termination path (off by default, 0 = disabled). Offset 0x0C (EARLY_TERM_THRESHOLD up to v0.6.0) is reserved."},
+                {"field": "num_unsatisfied_checks", "reason": "Not ported: the RTL's check pass stops at the first failing row. The per-codeword converged flag and iteration count go out on m_axis_tuser; the C++'s callers use only those."}
             ]
         },
         "bch_decoder": {
@@ -259,6 +262,23 @@
                 {"field": "reassembly_timeout_packets", "reason": "check_reassembly_timeouts() is unimplemented (no-op) in the golden model -- see hdl/docs/placeholder_status.md. No RTL timeout mechanism is built to match a reference that doesn't exist."},
                 {"field": "MAX_REASSEMBLY_CONTEXTS", "reason": "static constexpr = 16, already a compile-time array bound (std::array<ReassemblyContext,16>) in the golden model -- synthesis-time constant, not a register."},
                 {"field": "MAX_ALP_PACKET_SIZE", "reason": "static constexpr = 65535 -- synthesis-time constant, not a register."}
+            ]
+        },
+        "plp_cell_extractor": {
+            "base_address": "0x13000",
+            "description": "One non-dispersed PLP's cells per Subframe (A/322 9.3). L1D_plp_start, L1D_plp_size and whether the PLP is in the Subframe are per-Subframe begin-channel fields from the config sequencer, not registers.",
+            "registers": [
+                {"name": "SUBFRAME_SHORT", "offset": "0x00", "format": "bool", "reset": false, "writable_by": "status", "c_source": "hdl/rtl/framing/plp_cell_extractor.v:subframe_short", "notes": "Sticky. A Subframe's begin arrived before the previous Subframe delivered all of the PLP's range (the Subframe had fewer data cells than L1D_plp_start + L1D_plp_size)."}
+            ]
+        },
+        "bit_deinterleaver": {
+            "base_address": "0x14000",
+            "registers": [
+                {"name": "CODE_RATE", "offset": "0x00", "format": "enum", "enum_values": {"RATE_2_15": 0, "RATE_3_15": 1, "RATE_4_15": 2, "RATE_5_15": 3, "RATE_6_15": 4, "RATE_7_15": 5, "RATE_8_15": 6, "RATE_9_15": 7, "RATE_10_15": 8, "RATE_11_15": 9, "RATE_12_15": 10, "RATE_13_15": 11}, "reset": "RATE_7_15", "writable_by": "l1", "c_source": "lib/fec/bit_deinterleaver.h:BitDeinterleaver (code_rate)", "notes": "Wired from l1_status.CODE_RATE. Latched at reset; 12..15 sets CFG_INVALID. Selects the Table 6.4 group order and the Type A/B code and block interleaver."},
+                {"name": "MODULATION", "offset": "0x04", "format": "enum", "enum_values": {"QPSK": 0, "QAM16": 1, "QAM64": 2, "QAM256": 3, "QAM1024": 4, "QAM4096": 5, "NUC_QPSK": 6, "NUC_16": 7, "NUC_64": 8, "NUC_256": 9, "NUC_1024": 10, "NUC_4096": 11}, "reset": "QPSK", "writable_by": "l1", "c_source": "lib/fec/bit_deinterleaver.h:BitDeinterleaver (modulation)", "notes": "Wired from l1_status.MODULATION. Latched at reset; 12..15, or 1024/4096-QAM with SHORT_CODEWORD (A/322 Table 6.4 defines none), sets CFG_INVALID."},
+                {"name": "SHORT_CODEWORD", "offset": "0x08", "format": "bool", "reset": false, "writable_by": "l1", "c_source": "lib/fec/bit_deinterleaver.h:BitDeinterleaver (short)", "notes": "Wired from l1_status.CODEWORD_LENGTH_SHORT. Latched at reset."},
+                {"name": "CFG_INVALID", "offset": "0x0C", "format": "bool", "reset": false, "writable_by": "status", "c_source": "hdl/rtl/fec/bit_deinterleaver.v:cfg_invalid", "notes": "An undefined configuration when last reset; the block then accepts and discards every LLR."},
+                {"name": "BLOCK_LENGTH_ERROR", "offset": "0x10", "format": "bool", "reset": false, "writable_by": "status", "c_source": "hdl/rtl/fec/bit_deinterleaver.v:block_length_error", "notes": "Sticky. A FEC Block (input up to TLAST) of other than Ninner LLRs arrived and was discarded whole."}
             ]
         }
     },
