@@ -137,6 +137,90 @@ Signal-strength numbers (RSSI in dBm, SNR in dB) need `log10`, which the
 RTL deliberately excludes; take RSSI from the N2x0 sensor over the control
 link (CPU path) and show it on the bar.
 
+## Time de-interleaver memory (decided 2026-12-31)
+
+The user's preference: on-chip on the XCKU5P with one memory shared by CTI
+and HTI, optionally backed by DDR4, a narrower cell word as an optional
+alternative, and the other options kept configurable unless shown
+infeasible. For this test bed (N2x0 streaming samples to the XCKU5P,
+which runs the whole receive chain; the N2x0's FPGA holds none of it, and
+2.3 Mbit of block RAM could not hold any of these options):
+
+**Requirement.** A/322 7.1.2 caps the time-interleaver memory of one
+delivered product at M_TI = 2^19 cells (2^20 with extended interleaving,
+QPSK only), CTI or HTI, Cell interleaver included. It also lets a receiver
+serve the 2^20 case from 2^19 cells by storing QPSK cells at lower
+resolution. What the 2026-12-13 captures signal (L1-Detail decoded by the
+lib):
+
+| Station | PLP | TI | Cells needed |
+|---|---|---|---|
+| ch25 | 0 (QPSK 9/15 long) + LDM enhanced layer PLP 1 (256QAM 7/15) | CTI, 1024 rows | 523,776 |
+| ch25 | 16 (QPSK 2/15 short) | CTI, 512 rows | 130,816 |
+| ch33 | 0 (64QAM 11/15 short) | HTI, 1 TI Block of 74 FEC Blocks | 199,800 |
+| ch33 | 1 (256QAM 11/15 long), Subframe 1 | HTI, 2 TI Blocks, 59 FEC Blocks max | 477,900 |
+| ch33 | 16 (QPSK 2/15 short) | HTI | 8,100 |
+
+Both main services need almost the full 2^19 cells. (In these captures
+only PLP 16 has the SNR to decode, see TASKS.md, but a better antenna or
+station must not hit a memory limit.) A cell is 64 bits
+({Q1.15 cell, Q16.16 weight}, the lib's `PlpDecoder::Cell`), so the full
+memory is 2^25 bits, 4 MiB.
+
+**On-chip budget.** The XCKU5P has 17.7 Mbit of block RAM (480 x 36 Kb)
+and 18.9 Mbit of UltraRAM (64 x 4K x 72), 36.6 Mbit in all. The rest of the
+receiver already infers 15.7 Mbit (`synth_baseline.md`: FFT 2.6, LDPC
+6.3, frequency and Cell de-interleavers 2.1 each, channel estimate 1.0,
+the rest under 1), before the Ethernet FIFO, the soft CPU's memory, BCH
+and ALP buffers, and losses to block widths.
+
+| Option | Verdict here |
+|---|---|
+| (e) full 2^19 x 64 on-chip | Infeasible: 33.5 + 15.7 Mbit > 36.6 |
+| (e) + (c) full 2^19 at 36 bits | All 64 UltraRAMs (two cells per 72-bit word), and the rest at about 90% of block RAM before the parts still to come: no margin. Needs the lib to quantize identically (a lib change) |
+| (e) + (a) reduced on-chip, 64-bit | Viable: 2^17 cells is 32 UltraRAMs, 2^18 all 64. 2^17 holds both stations' PLP 16, not their main services |
+| (d) DDR4 | Viable: 4 MiB of about 1 GB. At most 5.7 Mcells/s (6.912 MS/s, 32K FFT, every carrier a data cell) is 11.4 M random 8-byte accesses/s. The activate limit (tFAW about 30 ns: 133 M activates/s, x16 DDR4-2666) leaves about 10x headroom even if every access opens a new DRAM row |
+| On-chip cache in front of DDR4 | No benefit: every cell is written once and read once, at least Nrows cells (CTI) or a TI Block (HTI) later, so a cache would only miss |
+
+**Default for this test bed: (b) on (d).** One TI memory of 2^19 x 64-bit
+cells, shared by CTI and HTI, in DDR4, behind a generic memory port in
+`hdl/rtl`. The DDR4 controller (vendor IP) stays in
+`hdl/boards/hg_xcku5p/`. This is the only configuration that decodes both
+stations' main services bit-exact with the lib without changing it, and
+it leaves the on-chip RAM to the rest of the chain. It also makes
+real-time HTI simpler: a second 4 MiB bank for ping-pong TI Blocks costs
+nothing in DDR4, where on-chip it would need in-place read-then-write
+addressing.
+
+**Kept configurable** (synthesis parameters of the same memory port):
+- On-chip backend, `TI_CELLS` up to 2^18 at 64 bits. With 2^17 it is the
+  DDR4-free bring-up and simulation default: it decodes PLP 16 on both
+  stations, which the lib's end-to-end tests check. A larger configuration
+  sets `capacity_exceeded`, as HTI does today; this is option (a), and
+  CTI rows follow from N(N-1)/2 <= TI_CELLS.
+- Cell width `DATA_W` below 64 (c). It is bit-exact only once the lib
+  quantizes the same way (a lib change, needs approval). It is most useful
+  as the spec's own trade for extended interleaving: 2^20 x 32-bit cells
+  in the same 4 MiB.
+- Per-row write-combining in front of DDR4: only if the board measures a
+  random-access rate below what is needed.
+
+**What the memory port must guarantee.**
+- AXI4 orders neither reads against writes nor accesses across IDs.
+- A CTI slot is read, then written with the new cell, and read again
+  Nrows cells later. So a read must wait for any in-flight write to the
+  same address. A small table of in-flight write addresses covers this.
+- Reads are prefetched along the known commutator / TBI address
+  sequence, to hide DDR4 latency.
+- In simulation, DDR4 is a behavioural AXI4 slave with random latency and
+  back-pressure.
+- New status registers (backend, capacity, DDR4 errors) need a register
+  map change (approval).
+
+**Verify** on the board: the DDR4 topology (one 32-bit or two 16-bit
+buses), the controller's measured random-access rate, and the tFAW and
+tRRD of MT40A256M16GE-075E from its datasheet.
+
 ## HDMI output
 
 Audio and video are the end of the chain (HEVC / AC-4 decode today lives in
