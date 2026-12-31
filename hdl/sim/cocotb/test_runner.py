@@ -162,6 +162,21 @@ BLOCKS = {
 # Integration benches: top module hdl/sim/cocotb/tb/<bench>.v, testbench
 # test_<bench>.py -> (RTL sources relative to RTL, parameters)
 INTEGRATION = {
+    "fec_chain_tb": (
+        [
+            "ofdm/constellation_demapper.v",
+            "fec/bit_deinterleaver.v",
+            "fec/ldpc_decoder.v",
+        ],
+        {
+            "NUC2D_HEX": f'"{RTL / "ofdm" / "nuc2d.hex"}"',
+            "NUC1D_HEX": f'"{RTL / "ofdm" / "nuc1d.hex"}"',
+            "GROUP_HEX": f'"{RTL / "fec" / "bit_group_order.hex"}"',
+            "META_HEX": f'"{RTL / "fec" / "ldpc_meta.hex"}"',
+            "CLASS_HEX": f'"{RTL / "fec" / "ldpc_classes.hex"}"',
+            "ENTRY_HEX": f'"{RTL / "fec" / "ldpc_entries.hex"}"',
+        },
+    ),
     "deinterleaver_chain_tb": (
         [
             "ofdm/freq_deinterleaver.v",

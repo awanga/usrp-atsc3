@@ -840,7 +840,11 @@ MUTANTS = [
         file="fec/bit_deinterleaver.v",
         find="if (ci < eta && mn1[ci*8 +: 8] <= gp) col1 = col1 + 1'b1;",
         replace="if (ci < eta && mn1[ci*8 +: 8] < gp) col1 = col1 + 1'b1;",
-        killers=["sim:bit_deinterleaver", "pdr:bit_deinterleaver_q"],
+        killers=[
+            "sim:bit_deinterleaver",
+            "pdr:bit_deinterleaver_q",
+            "bench:fec_chain_tb",
+        ],
     ),
     dict(
         name="bdi_parity_interleave_one_early",
