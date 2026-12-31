@@ -807,4 +807,26 @@ MUTANTS = [
         replace="if (mul_acc > MAX_TI_CELLS_W + MAX_TI_CELLS_W) begin",
         killers=["sim:time_deinterleaver"],
     ),
+    # --- plp_cell_extractor ------------------------------------------------
+    dict(
+        name="pce_range_end_inclusive",
+        file="framing/plp_cell_extractor.v",
+        find="wire in_range = active && idx >= first && idx < stop;",
+        replace="wire in_range = active && idx >= first && idx <= stop;",
+        killers=["sim:plp_cell_extractor", "formal:plp_cell_extractor"],
+    ),
+    dict(
+        name="pce_tlast_one_late",
+        file="framing/plp_cell_extractor.v",
+        find="out_last  <= (idx + 1'b1 == stop);",
+        replace="out_last  <= (idx == stop);",
+        killers=["sim:plp_cell_extractor", "formal:plp_cell_extractor"],
+    ),
+    dict(
+        name="pce_short_subframe_unflagged",
+        file="framing/plp_cell_extractor.v",
+        find="                    subframe_short <= 1'b1;",
+        replace="                    subframe_short <= 1'b0;",
+        killers=["sim:plp_cell_extractor", "formal:plp_cell_extractor"],
+    ),
 ]

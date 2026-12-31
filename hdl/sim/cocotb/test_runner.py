@@ -129,6 +129,7 @@ BLOCKS = {
         [],
         {},
     ),
+    "plp_cell_extractor": (["framing/plp_cell_extractor.v"], [], {"BEGIN_W": 16}),
     "constellation_demapper": (
         ["ofdm/constellation_demapper.v"],
         [],
