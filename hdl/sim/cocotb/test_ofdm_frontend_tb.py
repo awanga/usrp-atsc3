@@ -100,7 +100,7 @@ def golden_chain(fft_size, gi_code, pattern, samples, inc):
     )
     assert (dm_bps, dm_scale, dm_norm) == (
         6,
-        745126,
+        3679215,
         4447,
     ), "bench demapper constants stale"
     llrs = [llr_flat[i * noc : (i + 1) * noc] for i in range(len(estimates))]

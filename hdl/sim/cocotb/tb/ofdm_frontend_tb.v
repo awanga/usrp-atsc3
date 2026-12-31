@@ -264,7 +264,7 @@ module ofdm_frontend_tb #(
         .rst                (rst),
         .cfg_modulation     (4'd2),
         .cfg_code_rate      (4'd0),
-        .cfg_llr_scale_q16  (32'd745126),
+        .cfg_llr_scale_q16  (32'd3679215),
         .cfg_norm_const_q15 (16'd4447),
         .cfg_llr_clip       (8'd127),
         .cfg_invalid        (dm_cfg_invalid),

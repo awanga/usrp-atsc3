@@ -12,7 +12,12 @@
 // Uses max-log approximation for efficient LLR computation:
 //   LLR(b) = min_{s: b=0} |y-s|² - min_{s: b=1} |y-s|²
 //
-// Output LLRs are scaled by 1/noise_variance and clamped to int8_t [-127,+127].
+// Output LLRs are max-log LLRs in units of 2^-kLlrFracBits nats (noise_variance
+// is the complex noise power per unit-power cell), rounded and clamped to
+// int8_t [-llr_clip, +llr_clip]; positive means bit 0. Uniform QAM uses the
+// boundary-distance form 4 a x / noise_variance (a: half the point spacing,
+// x: distance from the bit's nearest decision boundary), which is the
+// max-log LLR between the two points nearest that boundary.
 //
 // AXI4-S Interface Contract:
 //   Input:  TDATA=sample_t (equalized QAM symbols)
@@ -30,6 +35,13 @@
 
 namespace atsc3 {
 namespace ofdm {
+
+// Fractional bits of the int8 LLRs: 1/8 nat per LSB, clipping at 15.9
+// nats. Min-sum LDPC decoding is scale-free, so only the quantization
+// matters: on BPSK-AWGN LLRs the integer decoder's thresholds for rates
+// 2/15, 7/15 and 13/15 are flat from 1/4 to 1/16 nat per LSB, 1 nat costs
+// ~0.4 dB, and 1/32 nat starts to lose to clipping at high rates.
+constexpr int kLlrFracBits = 3;
 
 // Demapper configuration
 struct DemapperConfig {
@@ -181,7 +193,7 @@ private:
     std::vector<std::vector<size_t>> bit_sets_;
     std::vector<std::vector<size_t>> bit_clears_;
 
-    // LLR scaling factor (1.0 / noise_variance). Under ATSC3_FIXED_POINT
+    // LLR scaling factor (see init()). Under ATSC3_FIXED_POINT
     // this is a Q16.16-ish fixed-point value (generous
     // range -- noise_variance, and so this scale, can span several orders
     // of magnitude), not a float; float builds are unchanged.
@@ -229,7 +241,7 @@ private:
     // Build bit mapping tables
     void build_bit_mappings();
 
-    // LLR scale: 1 / noise_variance, folded with the table scale under
+    // LLR scale (see init()), folded with the table scale under
     // ATSC3_FIXED_POINT (Q16.16, at most kMaxLlrScaleQ16).
 #ifdef ATSC3_FIXED_POINT
     using llr_scale_t = int64_t;

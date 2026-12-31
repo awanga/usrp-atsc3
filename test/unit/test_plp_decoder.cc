@@ -398,7 +398,7 @@ TEST(PlpDecoderTest, LdpcUsesTheArithmeticOfTheBuild) {
 #else
     constexpr bool kFixed = false;
 #endif
-    constexpr float kLowSnr = 0.7f;  // -1.5 dB per cell
+    constexpr float kLowSnr = 0.35f;  // -4.6 dB per cell
 #ifdef ATSC3_FIXED_POINT
     constexpr auto kLowWeight = static_cast<ofdm::cell_weight_t>(kLowSnr * 65536.0f);
 #else
@@ -406,7 +406,7 @@ TEST(PlpDecoderTest, LdpcUsesTheArithmeticOfTheBuild) {
 #endif
     Transmitter tx(11);
     const auto blk = tx.block();
-    std::mt19937 rng(4);
+    std::mt19937 rng(1);
     std::normal_distribution<float> noise(0.0f, tx.scale() * std::sqrt(0.5f / kLowSnr));
     std::vector<sample_t> cells;
     for (const auto& c : blk) {

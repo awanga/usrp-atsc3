@@ -21,10 +21,7 @@ only holds if all three blocks undo the transmitter. Status checked: LLR
 beats on both links equal Ninner per codeword, no configuration or
 length flag.
 
-The noise levels make the reference take 3 to 6 iterations. (The
-demapper model's int8 LLRs are coarse near threshold, about +/-1 for
-QPSK there, so the chain needs ~1 dB more than unquantized LLRs; that is
-the model's scaling, recorded in TASKS.md.)
+The noise levels make the reference take 4 or 5 iterations.
 
 One clock domain; the source offers a cell whenever the demapper is
 ready (the decoder's ~1M cycles per codeword dominate; throughput is
@@ -235,4 +232,4 @@ async def qam16_type_a(dut):
     """16-QAM, 16200-bit 4/15 (Type A): eta 4 and the Type A block
     interleaver."""
     cocotb.start_soon(Clock(dut.clk, 10, units="ns").start())
-    await run_chain(dut, 0xFEC2, 2, 1, 1, -3.0, 1)
+    await run_chain(dut, 0xFEC2, 2, 1, 1, -5.0, 1)

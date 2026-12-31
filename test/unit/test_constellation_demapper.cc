@@ -442,14 +442,16 @@ TEST(ConstellationDemapperTest, DefaultLLRClipIs127) {
 //==============================================================================
 
 TEST(ConstellationDemapperTest, HigherNoiseVarianceReducesLLRMagnitude) {
+    // A QPSK point carries 2 / noise_variance nats: 32 and 16 LSB here,
+    // both below the clip.
     DemapperConfig config1;
     config1.modulation = config::Modulation::QPSK;
-    config1.noise_variance = 0.01f;
+    config1.noise_variance = 0.5f;
     ConstellationDemapper demapper1(config1);
 
     DemapperConfig config2;
     config2.modulation = config::Modulation::QPSK;
-    config2.noise_variance = 0.1f;
+    config2.noise_variance = 1.0f;
     ConstellationDemapper demapper2(config2);
 
     sample_t tx = demapper1.constellation_points()[0];
@@ -762,11 +764,13 @@ TEST(ConstellationDemapperTest, FixedPointVsReferenceEquivalence) {
                 i_true = -q_true;
                 q_true = -real_part;
             }
-            // LLRs are in the float build's units: noise_variance is per
-            // unit average power, while the distances above are measured
-            // on the headroom-shrunk grid, so scale them back up by the
-            // headroom (the slicer's LLR is linear in distance).
-            double scale = ref_tables.headroom / config.noise_variance;
+            // LLRs are max-log LLRs in 1/8 nat: the slicer's distance x
+            // from the boundary times 4a / noise_variance (a = base_norm,
+            // the unit-power half spacing). noise_variance is per unit
+            // average power, while the distances above are measured on the
+            // headroom-shrunk grid, so scale them back up by the headroom.
+            double scale =
+                8.0 * 4.0 * base_norm_for(mod) * ref_tables.headroom / config.noise_variance;
 
             // Round the reference to the nearest integer before diffing,
             // matching what the real code's int8_t output already is --
@@ -805,6 +809,58 @@ TEST(ConstellationDemapperTest, FixedPointVsReferenceEquivalence) {
 }
 
 #endif  // ATSC3_FIXED_POINT
+
+// LLRs are max-log LLRs in 1/8 nat, positive meaning bit 0:
+// 8 (min over bit-1 points |y - p|^2 - min over bit-0 points |y - p|^2) /
+// noise_variance, from the constellation's own points (label k carries bit b
+// as (k >> (bps - 1 - b)) & 1). For QPSK the uniform slicer's boundary form
+// equals this exactly; the NUCs take the max-log path.
+TEST(ConstellationDemapperTest, LlrsAreMaxLogInEighthNats) {
+    struct Mode {
+        config::Modulation mod;
+        config::CodeRate rate;
+    };
+    const Mode modes[] = {{config::Modulation::QPSK, config::CodeRate::RATE_2_15},
+                          {config::Modulation::NUC_16, config::CodeRate::RATE_8_15},
+                          {config::Modulation::NUC_64, config::CodeRate::RATE_11_15}};
+    const double nv = 0.5;
+    std::mt19937 rng(31);
+    std::uniform_real_distribution<double> coord(-1.0, 1.0);
+    for (const Mode& m : modes) {
+        DemapperConfig c;
+        c.modulation = m.mod;
+        c.code_rate = m.rate;
+        c.noise_variance = static_cast<float>(nv);
+        ConstellationDemapper dm(c);
+        const size_t bps = dm.bits_per_symbol();
+        const double ts = dm.table_scale();
+        std::vector<std::complex<double>> pts;
+        for (const auto& p : dm.constellation_points()) {
+#ifdef ATSC3_FIXED_POINT
+            pts.emplace_back(q15_to_float(p.real()) / ts, q15_to_float(p.imag()) / ts);
+#else
+            pts.emplace_back(p.real() / ts, p.imag() / ts);
+#endif
+        }
+        for (int t = 0; t < 200; t++) {
+            const std::complex<double> y(coord(rng), coord(rng));
+            const sample_t in = from_complex_float(std::complex<float>(y * ts));
+            std::vector<int8_t> got(bps);
+            dm.demap_symbol(in, got.data());
+            for (size_t b = 0; b < bps; b++) {
+                double d0 = 1e30, d1 = 1e30;
+                for (size_t k = 0; k < pts.size(); k++) {
+                    const double d = std::norm(y - pts[k]);
+                    double& dmin = (k >> (bps - 1 - b)) & 1 ? d1 : d0;
+                    dmin = std::min(dmin, d);
+                }
+                const double want =
+                    std::max(-127.0, std::min(127.0, std::round(8.0 * (d1 - d0) / nv)));
+                EXPECT_NEAR(got[b], want, 1) << "mod " << int(m.mod) << " y " << y << " bit " << b;
+            }
+        }
+    }
+}
 
 // Max-log LLRs scale with 1 / noise_variance, so weighting a cell by w must
 // give the LLRs of a demapper configured with noise_variance / w (to within

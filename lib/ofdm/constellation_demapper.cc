@@ -58,6 +58,27 @@ constexpr float kQamNorm256 = 1.0f / 13.038404810405298f;   // 1/sqrt(170)
 constexpr float kQamNorm1024 = 1.0f / 26.115126958080672f;  // 1/sqrt(682)
 constexpr float kQamNorm4096 = 1.0f / 52.24940191045253f;   // 1/sqrt(2730)
 
+// Half the point spacing a of a uniform constellation (unit average power),
+// 0 for a NUC.
+float uniform_norm(config::Modulation mod) {
+    switch (mod) {
+        case config::Modulation::QPSK:
+            return kQamNorm4;
+        case config::Modulation::QAM16:
+            return kQamNorm16;
+        case config::Modulation::QAM64:
+            return kQamNorm64;
+        case config::Modulation::QAM256:
+            return kQamNorm256;
+        case config::Modulation::QAM1024:
+            return kQamNorm1024;
+        case config::Modulation::QAM4096:
+            return kQamNorm4096;
+        default:
+            return 0.0f;
+    }
+}
+
 // Inverse normalization (for slicer decision levels)
 constexpr float kQamDenorm16 = 3.1622776601683795f;
 constexpr float kQamDenorm64 = 6.4807406984078604f;
@@ -95,6 +116,11 @@ constexpr float kQamHeadroomTarget = 0.95f;
 inline float qam_headroom_for_peak(float peak) {
     return (peak > kQamHeadroomTarget) ? (peak / kQamHeadroomTarget) : 1.0f;
 }
+
+// Largest Q16.16 scale for which the max-log product stays inside int64:
+// squared-distance differences of Q1.15 points reach 2^33. Any larger
+// scale saturates every LLR with a nonzero distance anyway.
+constexpr int64_t kMaxLlrScaleQ16 = int64_t(1) << 29;
 #endif
 
 // ============================================================================
@@ -444,6 +470,16 @@ void ConstellationDemapper::init() {
 
     build_bit_mappings();
 
+    // LLRs in 2^-kLlrFracBits nats. The NUC path's squared-distance
+    // difference over noise_variance is the max-log LLR in nats. The uniform
+    // slicer's distance x from a decision boundary is not: with points at
+    // +-a about the boundary the max-log LLR is ((x + a)^2 - (x - a)^2) /
+    // noise_variance = 4 a x / noise_variance, so its scale carries the 4a.
+    const float norm = uniform_norm(config_.modulation);
+    const double nats_per_unit =
+        (is_nuc_modulation(config_.modulation) ? 1.0 : 4.0 * norm) / config_.noise_variance;
+    const double scale = std::ldexp(nats_per_unit, kLlrFracBits);
+
 #ifdef ATSC3_FIXED_POINT
     // Q16.16-ish (noise_variance, and so this scale, can span several
     // orders of magnitude -- generous range, not Q1.15).
@@ -458,35 +494,12 @@ void ConstellationDemapper::init() {
     // ~7 points of hard-decision accuracy against the float build.
     const double s = table_scale_;
     const double distance_scale = is_nuc_modulation(config_.modulation) ? s * s : s;
-    llr_scale_q16_ = static_cast<int32_t>(
-        std::lround(65536.0 / (static_cast<double>(config_.noise_variance) * distance_scale)));
+    llr_scale_q16_ = static_cast<int32_t>(std::min<double>(
+        std::round(65536.0 * scale / distance_scale), static_cast<double>(kMaxLlrScaleQ16)));
 
     half_side_ = 0;
     norm_const_q15_ = 0;
     if (!is_nuc_modulation(config_.modulation)) {
-        float norm = 1.0f;
-        switch (config_.modulation) {
-            case config::Modulation::QPSK:
-                norm = kQamNorm4;
-                break;
-            case config::Modulation::QAM16:
-                norm = kQamNorm16;
-                break;
-            case config::Modulation::QAM64:
-                norm = kQamNorm64;
-                break;
-            case config::Modulation::QAM256:
-                norm = kQamNorm256;
-                break;
-            case config::Modulation::QAM1024:
-                norm = kQamNorm1024;
-                break;
-            case config::Modulation::QAM4096:
-                norm = kQamNorm4096;
-                break;
-            default:
-                break;
-        }
         half_side_ = static_cast<int>(1u << (bits_per_symbol_ / 2 - 1));
         // Must match build_uniform_qam()'s peak/headroom computation
         // exactly, or the slicer's zone boundaries and the constellation
@@ -522,7 +535,7 @@ void ConstellationDemapper::init() {
         }
     }
 #else
-    llr_scale_ = 1.0f / config_.noise_variance;
+    llr_scale_ = static_cast<float>(scale);
 #endif
 }
 
@@ -797,13 +810,6 @@ void ConstellationDemapper::demap_uniform_fixed(sample_t symbol, int8_t* out,
         out[bits_per_axis + b] = llr_from_dist(dist);
     }
 }
-#endif
-
-// Largest Q16.16 scale for which the max-log product stays inside int64:
-// squared-distance differences of Q1.15 points reach 2^33. Any larger
-// scale saturates every LLR with a nonzero distance anyway.
-#ifdef ATSC3_FIXED_POINT
-constexpr int64_t kMaxLlrScaleQ16 = int64_t(1) << 29;
 #endif
 
 ConstellationDemapper::llr_scale_t ConstellationDemapper::base_scale() const {
