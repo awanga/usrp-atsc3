@@ -232,12 +232,37 @@ are committed in `hdl/mutants/manifest.py` and rerun with
 proof engine and stalls on deep counterexamples -- a bootstrap detector
 mutant needing ~160 frames (two samples through the dividers) ran PDR for
 14 hours without a verdict, while `bmc3` found it in under two minutes.
+The exception is a model whose own per-cone proof closes in seconds:
+`bch_decoder`'s joint-model `bmc3` reached only 24 frames in 100 s, short
+of its mutants' 54-62, while the `pdr:<job>` checker (the per-cone proof)
+found each counterexample in 1-2 s.
 Both modes of `prove_pdr.sh` run under a time limit (`PDR_TIMEOUT`,
 `BMC_FRAMES`/`BMC_TIMEOUT`) and report exhausting it as UNDECIDED (exit
 2), never as a pass. Also keep in mind that `prev_*` shadow
 registers sample the DUT's uninitialized outputs on the reset cycle: gate
 any `prev_*`-based assertion on `!prev_rst`. PDR found exactly that bug
 in the first version of this harness.
+
+### Cutting a decision made from datapath values
+
+When control depends on a value with no tractable oracle (a Galois-field
+syndrome, a discrepancy, a polynomial evaluation), make the decision free
+by cutting the *registers* it is computed from, not the decision wire:
+`bch_decoder.sby` runs `cutpoint w:*dut.syn w:*dut.delta w:*dut.lam`
+after stage 2's `flatten`, exposes the decision wires in stage 1 so the
+harness can read the (now free) decisions, and the field datapath then
+drops out of every cone. Two ways that look right do nothing:
+
+- `cutpoint` on the decision wire itself (`syn_zero = ~|syn`): opt folds
+  the inversion into the muxes that use it, which then read `|syn`
+  directly, so the cut wire is off the control path and the harness sees
+  a value the DUT ignores.
+- `expose -cut` on it in stage 1: the generated module keeps the
+  original driver connected to the cut net alongside the new input.
+
+Both showed up as counterexamples where the DUT took a branch the
+harness's copy of the decision said it should not: check a new cut with a
+short BMC before trusting a proof built on it.
 
 ## Composed blocks: stubs for the sub-blocks, bounded BMC for wide control
 

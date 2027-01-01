@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 Alfred Wanga
+#
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+cover: mode cover
+cover: depth 80
+
+# prove: run through prove_pdr.sh (per-assertion cones, k-induction or
+# PDR): the Chien search and output walk the whole codeword, deeper than
+# a practical k-induction depth.
+[engines]
+prove: abc pdr
+cover: smtbmc yices
+
+[script]
+# Stage 1: flatten the plain wrapper and expose the internal signals the
+# white-box checks need (see cordic.sby for why this replaces `bind`): the
+# three field-value decisions first (memory mapping and opt_clean rename
+# them away), then registers. The codeword buffer becomes registers.
+read_verilog -formal -I. bch_decoder.v
+read_verilog -formal -I. bch_decoder_bare.v
+hierarchy -top bch_decoder_bare
+proc
+flatten
+expose w:\dut.syn_zero w:\dut.delta_nz w:\dut.chien_root
+memory -nomap
+memory_map
+opt_clean
+expose -dff w:\dut.state w:\dut.cnt w:\dut.ell w:\dut.nroots
+write_verilog gen_bch_decoder_bare.v
+
+# Stage 2: re-elaborate the generated module plus the formal top.
+design -reset
+read_verilog -formal -I. gen_bch_decoder_bare.v
+read_verilog -formal -I. bch_decoder_formal.v
+prep -top bch_decoder_formal
+flatten
+# The registers holding GF(2^m) values that the control reads (the
+# syndromes, the discrepancy, the locator) become free values each cycle,
+# so the three decisions made from them are free (the harness reads them
+# through the exposed ports) and the field datapath drops out of every
+# cone. Cutting the decision wires themselves does not work: opt folds
+# them into the muxes (syn_zero's inversion), leaving the exposed copy off
+# the control path.
+cutpoint w:*dut.syn w:*dut.delta w:*dut.lam
+# The variable part-selects are $shiftx cells, whose out-of-range fill is
+# x; the AIG for PDR takes no x: free values instead (a superset, so sound
+# for the proof).
+techmap t:$shiftx
+setundef -anyseq
+opt_clean
+
+[files]
+axi4s_types.vh ../rtl/include/axi4s_types.vh
+bch_decoder.v ../rtl/fec/bch_decoder.v
+bch_decoder_bare.v
+bch_decoder_formal.v

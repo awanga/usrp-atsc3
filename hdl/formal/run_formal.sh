@@ -21,7 +21,7 @@ export FORMAL_BUILD="${FORMAL_BUILD:-$(cd .. && pwd)/build/formal}"
 mkdir -p "$FORMAL_BUILD"
 
 SBY_JOBS=(axi4s_skid_buffer udiv_seq cordic cp_removal timing_recovery fft_engine freq_correction pilot_extractor complex_divider linear_interp equalizer constellation_demapper freq_deinterleaver cell_deinterleaver plp_cell_extractor ldpc_decoder)
-PDR_JOBS=(bootstrap_detector line_excisor cti_deinterleaver bit_deinterleaver bit_deinterleaver_io bit_deinterleaver_q)
+PDR_JOBS=(bootstrap_detector line_excisor cti_deinterleaver bit_deinterleaver bit_deinterleaver_io bit_deinterleaver_q bch_decoder)
 jobs=("${SBY_JOBS[@]}" "${PDR_JOBS[@]}")
 [[ $# -gt 0 ]] && jobs=("$@")
 
