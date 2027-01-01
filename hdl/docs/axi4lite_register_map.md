@@ -1,6 +1,6 @@
 # OpenATSC3 HDL AXI4-Lite Register Map
 
-> Generated from `config/hdl_register_map.json` (v0.7.0) by `hdl/docs/generate_register_map.py`. Edit the JSON, not this file, and re-run the script.
+> Generated from `config/hdl_register_map.json` (v0.8.0) by `hdl/docs/generate_register_map.py`. Edit the JSON, not this file, and re-run the script.
 
 Source of truth for the RTL control plane's default-reset values and host/L1-sequencer write ownership. Generated doc: hdl/docs/axi4lite_register_map.md via hdl/docs/generate_register_map.py. See the HDL port plan for background.
 
@@ -285,10 +285,16 @@ Base address: `0x10000`
 
 | Register | Offset | Format | Reset | Writable by | Notes |
 |---|---|---|---|---|---|
-| `CODEWORD_LENGTH` | `0x00` | uint32 | `57600` | l1 | Varies with the selected LDPC frame size/code rate (l1_status.CODEWORD_LENGTH_SHORT and CODE_RATE). *(`lib/fec/bch_decoder.h:BchConfig::codeword_length`)* |
-| `INFO_LENGTH` | `0x04` | uint32 | `57408` | l1 | *(`lib/fec/bch_decoder.h:BchConfig::info_length`)* |
-| `T` | `0x08` | uint32 | `12` | const | ATSC A/322-fixed BCH error-correction capability -- not a runtime choice. *(`lib/fec/bch_decoder.h:BchConfig::t`)* |
-| `M` | `0x0C` | uint32 | `16` | const | GF(2^16) -- spec-fixed, sizes the gf_exp_/gf_log_ ROMs. *(`lib/fec/bch_decoder.h:BchConfig::m`)* |
+| `CODE_RATE` | `0x00` | enum | `RATE_7_15` | l1 | Wired from l1_status.CODE_RATE. Latched at reset; 12..15 sets CFG_INVALID. With SHORT_CODEWORD it selects Nouter = Ninner (rate + 2) / 15 and Kpayload = Nouter - 12 m (A/322 Tables 6.1/6.2). *(`lib/fec/bch_decoder.h:get_atsc3_bch_config (rate)`)* |
+| `SHORT_CODEWORD` | `0x04` | bool | `0` | l1 | Wired from l1_status.CODEWORD_LENGTH_SHORT. Latched at reset. 1: 16200-bit LDPC code, GF(2^14); 0: 64800-bit, GF(2^16) (Table 6.3). *(`lib/fec/bch_decoder.h:get_atsc3_bch_config (short_frame)`)* |
+| `CFG_INVALID` | `0x08` | bool | `0` | status | CODE_RATE out of range when last reset; the block then accepts and discards every bit. *(`hdl/rtl/fec/bch_decoder.v:cfg_invalid`)* |
+| `BLOCK_LENGTH_ERROR` | `0x0C` | bool | `0` | status | Sticky. A codeword (input up to TLAST) of other than Nouter bits arrived and was discarded whole. *(`hdl/rtl/fec/bch_decoder.v:block_length_error`)* |
+
+**Excluded fields** (present in the C++ config struct, deliberately not a register):
+
+- `BchConfig::codeword_length, BchConfig::info_length` — Derived in the RTL from CODE_RATE and SHORT_CODEWORD (Tables 6.1/6.2), as get_atsc3_bch_config() derives them; not separately settable. Offsets 0x00/0x04 (CODEWORD_LENGTH/INFO_LENGTH up to v0.7.0) are reused by CODE_RATE/SHORT_CODEWORD.
+- `BchConfig::t, BchConfig::m` — Spec-fixed (t = 12; m = 14 or 16 follows SHORT_CODEWORD). T/M (0x08/0x0C up to v0.7.0) were const placeholders; the RTL uses no log/exp ROMs (inversion-free Berlekamp-Massey, constant multipliers).
+- `BchResult::success, BchResult::errors_corrected` — Per codeword, not registers: m_axis_tuser = {s_axis_tuser, bch_ok, errors} on every payload bit. The decode is enabled by s_axis_tuser's MSB (the LDPC decoder's converged flag), as PlpDecoder::decode_block() runs BCH only on a converged codeword.
 
 ### `l1_decoder`
 
