@@ -73,3 +73,6 @@ target_link_libraries(bit_deinterleaver_gen atsc3_lib)
 
 add_executable(ldpc_decoder_gen ldpc_decoder_gen.cc)
 target_link_libraries(ldpc_decoder_gen atsc3_lib)
+
+add_executable(bch_decoder_gen bch_decoder_gen.cc)
+target_link_libraries(bch_decoder_gen atsc3_lib)

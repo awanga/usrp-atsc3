@@ -48,6 +48,7 @@ declare -A SOURCES=(
     [plp_cell_extractor]="framing/plp_cell_extractor.v"
     [bit_deinterleaver]="fec/bit_deinterleaver.v"
     [ldpc_decoder]="fec/ldpc_decoder.v"
+    [bch_decoder]="fec/bch_decoder.v"
 )
 # Extra Yosys commands run after reading the sources, per top.
 declare -A SETUP=(
@@ -63,7 +64,7 @@ TOPS=(axi4s_skid_buffer udiv_seq cordic bootstrap_detector line_excisor polyphas
     timing_recovery cp_removal fft_engine freq_correction pilot_extractor
     complex_divider linear_interp h_average channel_estimator equalizer constellation_demapper
     freq_deinterleaver cell_deinterleaver cti_deinterleaver time_deinterleaver
-    plp_cell_extractor bit_deinterleaver ldpc_decoder)
+    plp_cell_extractor bit_deinterleaver ldpc_decoder bch_decoder)
 [[ $# -gt 0 ]] && TOPS=("$@")
 
 pass=0

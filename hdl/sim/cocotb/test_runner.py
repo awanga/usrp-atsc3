@@ -143,6 +143,7 @@ BLOCKS = {
             "ENTRY_HEX": f'"{RTL / "fec" / "ldpc_entries.hex"}"',
         },
     ),
+    "bch_decoder": (["fec/bch_decoder.v"], [], {}),
     "plp_cell_extractor": (["framing/plp_cell_extractor.v"], [], {"BEGIN_W": 16}),
     "constellation_demapper": (
         ["ofdm/constellation_demapper.v"],
