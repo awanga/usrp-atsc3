@@ -1599,3 +1599,5 @@ below holds the same bit-exact bar against its C++ reference.
 - Register map v0.8.0 drafted, not applied (approval): bch_decoder region
   to CODE_RATE, SHORT_CODEWORD, CFG_INVALID, BLOCK_LENGTH_ERROR (was
   CODEWORD_LENGTH, INFO_LENGTH, T, M, which the RTL derives or fixes).
+- Register map v0.8.0 approved by the user and applied (bch_decoder
+  region to the RTL; generated doc regenerated).

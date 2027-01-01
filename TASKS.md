@@ -39,8 +39,8 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   de-interleavers 2026-12-25; 9.11 2026-12-31: `bit_deinterleaver.v`,
   `ldpc_decoder.v` (layered min-sum, Annex A ROMs), `plp_cell_extractor.v`
   (in `deinterleaver_chain_tb`), `fec_chain_tb`; 9.12 2027-01-01:
-  `bch_decoder.v` (in `fec_chain_tb`). Register map v0.7.0 (approved; map
-  versions need no `release/` branch); v0.8.0 (BCH region) awaits approval.
+  `bch_decoder.v` (in `fec_chain_tb`). Register map v0.8.0 (approved
+  2027-01-01; map versions need no `release/` branch).
 
 ## Next
 
