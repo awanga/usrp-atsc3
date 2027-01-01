@@ -34,20 +34,21 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   frames; QPSK 2/15 PLP 16 every FEC Block BCH-ok (ch25 23, ch33 14),
   float+fxp. AlpDemux per A/330:2025-07 (a475805, b6621f4; PDF in
   docs/refs, untracked): ch33's IPv4 packet passes e2e. Unit 795/797 + ALP.
-- RTL done through 9.11 (per-block record in HISTORY.md): bootstrap
+- RTL done through 9.12 (per-block record in HISTORY.md): bootstrap
   front end re-ported 2026-12-23 (CAB detector, `line_excisor.v`); 9.10
   de-interleavers 2026-12-25; 9.11 2026-12-31: `bit_deinterleaver.v`,
   `ldpc_decoder.v` (layered min-sum, Annex A ROMs), `plp_cell_extractor.v`
-  (in `deinterleaver_chain_tb`), `fec_chain_tb`. Register map v0.7.0
-  (approved; map versions need no `release/` branch).
+  (in `deinterleaver_chain_tb`), `fec_chain_tb`; 9.12 2027-01-01:
+  `bch_decoder.v` (in `fec_chain_tb`). Register map v0.7.0 (approved; map
+  versions need no `release/` branch); v0.8.0 (BCH region) awaits approval.
 
 ## Next
 
 1. Shared TI memory port (CTI + HTI on one memory; on-chip and AXI4
    backends, behavioural DDR4 model in sim), as decided above.
 2. `ctest -L hw` on a TVRX + UHD 3.15 host (see Open).
-3. 9.12 BCH, 9.13 L1 + config sequencer, 9.14 ALP, 9.15 AXI4-Lite,
-   9.16 end-to-end, 9.17 throughput (`hg_xcku5p_testbed.md`).
+3. 9.13 L1 + config sequencer, 9.14 ALP, 9.15 AXI4-Lite, 9.16
+   end-to-end, 9.17 throughput (`hg_xcku5p_testbed.md`).
 
 ## Open
 
@@ -81,7 +82,8 @@ legality errors, races and weak tests (see HISTORY.md, 2026-10-01).
   cycles/sample; freq_correction 18 cycles/sample, FFT ~192.5k
   cycles per 8K symbol vs a ~16 cycles/sample budget at 100 MHz;
   `ofdm_frontend_tb` `realtime_budget_8k` is an expected failure.
-  LDPC ~200k cycles per iteration (16200-bit), bit de-interleaver 4/bit.
+  LDPC ~200k cycles per iteration (16200-bit), bit de-interleaver 4/bit,
+  BCH ~2 Nouter + 3 Kpayload cycles per codeword.
 - CI runs no HDL: `ci.yml` is ubuntu-22.04 (older Verilator/Yosys) and
   SymbiYosys 0.68 is a source install here. Needs an ubuntu-24.04 job
   (or the CI container) pinned to `hdl/docs/toolchain.md` versions.

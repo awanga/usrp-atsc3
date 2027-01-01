@@ -33,6 +33,7 @@ RTL change and update this table; a large jump is a regression to explain.
 | plp_cell_extractor | 722 | 0 | 0 |
 | bit_deinterleaver | 9,305 | 3 | 639,408 |
 | ldpc_decoder | 4,013 | 7 | 6,268,776 |
+| bch_decoder | 18,720 | 1 | 56,160 |
 
 The four channel-estimator rows, the equalizer and the demapper rows were measured on 2026-11-15 with the same
 flow. `bootstrap_detector` (re-ported to the A/321 CAB detector), `line_excisor` (new; its
@@ -45,7 +46,10 @@ far beyond on-chip block RAM on the N210's FPGA; where they live is a target dec
 settled by the generic RTL. The FEC rows (new) were measured on 2026-12-31:
 `bit_deinterleaver` holds one 64800 x 8 LLR block and the 15,120-entry group-order ROM;
 `ldpc_decoder` holds the APP LLRs (64800 x 16), the check messages (311,040 x 16, the
-64800-bit 7/15 code's edges, 5 Mbit) and the Annex A ROMs (about 250 kbit).
+64800-bit 7/15 code's edges, 5 Mbit) and the Annex A ROMs (about 250 kbit). `bch_decoder`
+(new, 2027-01-01) holds one Nouter x 1 codeword buffer (56,160 bits, 64800-bit 13/15); its
+cells are mostly the GF(2^14)/GF(2^16) multipliers (two shared, 24 constant ones per field
+for the syndromes and the Chien search); it has no log/exp ROMs.
 
 Options for the CTI delay lines (33.5 Mbit), weighed for the XCKU5P test bed in
 `hg_xcku5p_testbed.md` (decided 2026-12-31: one CTI/HTI memory, (b), in DDR4, (d), with
@@ -71,3 +75,4 @@ On 2026-12-31: `plp_cell_extractor` about 20 s; `ldpc_decoder` 276 s (ABC bmc3 d
 then the yices cover); the three `bit_deinterleaver` jobs 999 s (45 cones by k-induction or
 PDR, then the cover), 337 s and 584 s (2-induction), so run the first with
 `FORMAL_TIMEOUT=4000`.
+On 2027-01-01: `bch_decoder` 100 s (16 cones by k-induction or PDR, then the yices cover).

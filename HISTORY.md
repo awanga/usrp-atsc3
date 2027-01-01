@@ -1549,3 +1549,53 @@ below holds the same bit-exact bar against its C++ reference.
   the last codeword of a stream never decoded (general_work returned 0
   forever). Fixed with set_output_multiple(Kldpc/8) and a whole-codeword
   forecast. Float build every label but hw/benchmark 871/871.
+
+## 2027-01-01 — 9.12 BCH decoder RTL
+
+- `hdl/rtl/fec/bch_decoder.v`: A/322 BCH (t = 12, GF(2^14) / GF(2^16))
+  with PlpDecoder::decode_block()'s outer-code rule around it (decode
+  only when the LDPC decode converged, s_axis_tuser's MSB; a failed or
+  skipped decode passes the first Kpayload bits through). Syndromes by
+  Horner's rule as the bits arrive (12 constant multipliers per field),
+  S_2j = S_j^2, inversion-free Berlekamp-Massey (two shared GF
+  multipliers, Lambda/B truncated to t + 1 terms: a term past x^t only
+  enters when L > t, which fails anyway), beta = alpha^(2^m - N) by
+  square-and-multiply, Chien search over every position, first to last,
+  then the payload with the stored roots flipped. No log/exp ROMs. TUSER
+  out = {TUSER in, bch_ok, errors}. Cycles ~2 Nouter + 3 Kpayload + 700.
+  The plan's 9.12 notes were stale: the current lib decoder has no second
+  syndrome pass and the RTL needs no gf_exp_/gf_log_ tables.
+- Golden CLI `bch_decoder_gen` (encode; decode with the PlpDecoder rule).
+  cocotb `test_bch_decoder.py`, bit-exact plus spec checks independent of
+  the lib: codewords are multiples of g(x) computed in Python from Table
+  6.3's g1; e <= 12 errors decode to the payload sent with errors = e.
+  Every 16200-bit rate, 0..13 errors with errors on bits 0, N-1, K-1, K,
+  40 errors, a locator of degree t + 1 (codeword + a t = 11 BCH codeword
+  + 10 errors: random errors gave L = 12 in 3000 of 3000 trials, so the
+  word is constructed; a Python BM confirmed L = 13, and L = 12 with 1 / 0
+  roots for the 13- / 40-error words), both 64800-bit extremes
+  (Verilator; Icarus with HDL_FULL=1), decode disabled, wrong lengths,
+  invalid rates, resets in every phase. Verilator 6/6, Icarus 6/6.
+- `fec_chain_tb` now ends in the BCH decoder (payload BCH- then
+  LDPC-encoded): Verilator and Icarus pass, bit-exact with TUSER.
+- Formal `bch_decoder.sby` (prove_pdr, 16 cones unbounded, 100 s with the
+  cover): framing, pinned-bit integrity through the buffer with the flip
+  rule, bch_ok/errors vs L and the root count, Chien visits every
+  position once, root count <= t, hold rule. The syndrome, discrepancy
+  and locator registers are cut (free), so GF values are sim-only.
+  Shrunk t = 2, rates 0-1, Nouter 4/6/9 (39 bits with all rates: three
+  cones ran past 6 minutes of PDR; at 9 bits all close in < 20 s).
+  Lessons (formal_conventions.md): cutting the decision wire does nothing
+  (opt folds syn_zero's inversion into the muxes) and `expose -cut` leaves
+  the original driver on the cut net; cut the source registers.
+- Mutants 7/7 pairs killed: failed decode flips (sim, pdr), Chien skips
+  the last position (sim, pdr), gamma not updated (sim), syndromes carry
+  over between codewords (sim), more than t roots accepted (pdr only: real
+  locators cannot have them). 2 L <= r for 2 L <= r - 1 survived and is
+  equivalent (zero discrepancy at even steps; at odd r they agree), so it
+  was replaced. The joint-model bmc3 reached 24 frames in 100 s, short of
+  the mutants' 54-62, so the formal checker is pdr: (1-2 s per cex).
+- Synth 18,720 cells + 56,160 buffer bits; lint 26/26.
+- Register map v0.8.0 drafted, not applied (approval): bch_decoder region
+  to CODE_RATE, SHORT_CODEWORD, CFG_INVALID, BLOCK_LENGTH_ERROR (was
+  CODEWORD_LENGTH, INFO_LENGTH, T, M, which the RTL derives or fixes).
