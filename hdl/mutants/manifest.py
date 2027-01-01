@@ -891,4 +891,49 @@ MUTANTS = [
         replace="localparam signed [APP_W+1:0] SAT_LO = -(1 <<< (APP_W - 1));",
         killers=["formal:ldpc_decoder"],
     ),
+    # --- bch_decoder -------------------------------------------------------
+    dict(
+        name="bch_flips_on_failed_decode",
+        file="fec/bch_decoder.v",
+        find="wire        flip  = ok && (ptr < nroots)",
+        replace="wire        flip  = (ptr < nroots)",
+        killers=["sim:bch_decoder", "pdr:bch_decoder"],
+    ),
+    dict(
+        name="bch_chien_skips_last_position",
+        file="fec/bch_decoder.v",
+        find="""                    if (cnt == nouter[AW-1:0] - 1'b1) begin
+                        cnt   <= {AW{1'b0}};
+                        state <= ST_DECIDE;""",
+        replace="""                    if (cnt == nouter[AW-1:0] - {{(AW-2){1'b0}}, 2'd2}) begin
+                        cnt   <= {AW{1'b0}};
+                        state <= ST_DECIDE;""",
+        killers=["sim:bch_decoder", "pdr:bch_decoder"],
+    ),
+    # (2 L <= r instead of 2 L <= r - 1 would be an equivalent mutant: the
+    # discrepancy of a binary BCH code is zero at every even step, and at
+    # odd r the two agree.)
+    dict(
+        name="bch_gamma_not_updated",
+        file="fec/bch_decoder.v",
+        find="                            gamma <= delta;",
+        replace="                            gamma <= gamma;",
+        killers=["sim:bch_decoder"],
+    ),
+    dict(
+        name="bch_syndromes_carry_over",
+        file="fec/bch_decoder.v",
+        find="wire [15:0] s    = first ? 16'd0 : syn[16*gj +: 16];",
+        replace="wire [15:0] s    = syn[16*gj +: 16];",
+        killers=["sim:bch_decoder"],
+    ),
+    # More than t roots cannot happen with real field values (a locator
+    # has at most L <= t): formal only, where the roots are free.
+    dict(
+        name="bch_root_overflow_accepted",
+        file="fec/bch_decoder.v",
+        find="                            ovf <= 1'b1;",
+        replace="                            ovf <= 1'b0;",
+        killers=["pdr:bch_decoder"],
+    ),
 ]
