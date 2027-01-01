@@ -168,6 +168,7 @@ INTEGRATION = {
             "ofdm/constellation_demapper.v",
             "fec/bit_deinterleaver.v",
             "fec/ldpc_decoder.v",
+            "fec/bch_decoder.v",
         ],
         {
             "NUC2D_HEX": f'"{RTL / "ofdm" / "nuc2d.hex"}"',

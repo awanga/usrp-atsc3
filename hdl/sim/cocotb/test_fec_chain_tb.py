@@ -2,10 +2,10 @@
 # SPDX-FileCopyrightText: 2026 Alfred Wanga
 #
 """Integration testbench: constellation_demapper -> bit_deinterleaver ->
-ldpc_decoder (tb/fec_chain_tb.v).
+ldpc_decoder -> bch_decoder (tb/fec_chain_tb.v).
 
-Stimulus: random information bits, LDPC-encoded by the lib's A/322
-encoder (ldpc_decoder_gen encode), bit-interleaved with the inverse of the
+Stimulus: random payloads, BCH- then LDPC-encoded by the lib's A/322
+encoders (bch_decoder_gen encode, ldpc_decoder_gen encode), bit-interleaved with the inverse of the
 lib's de-interleaver permutation (read out of bit_deinterleaver_gen with
 index-coded LLRs), mapped to cells and sent through AWGN. QPSK uses
 A/322 Table C.1.1's labels (y0 from Im, y1 from Re, a 1 bit on the
@@ -14,12 +14,13 @@ decisions on the noiseless points; the model is the reference for the
 cells' LLRs either way.
 
 Reference: the C++ chain, demapper_gen then bit_deinterleaver_gen then
-ldpc_decoder_gen (each links the real atsc3_lib, fixed point), bit-exact
-on every decoded bit with TUSER = {converged, iterations} and TLAST;
-independently, the decoded bits equal the information bits sent, which
-only holds if all three blocks undo the transmitter. Status checked: LLR
-beats on both links equal Ninner per codeword, no configuration or
-length flag.
+ldpc_decoder_gen then bch_decoder_gen (each links the real atsc3_lib,
+fixed point), bit-exact on every payload bit with TUSER = {converged,
+iterations, bch_ok, errors} and TLAST; independently, the payload equals
+the one sent with bch_ok and no errors, which only holds if all four
+blocks undo the transmitter. Status checked: LLR beats on both LLR links
+equal Ninner and on the LDPC-to-BCH link Nouter per codeword, no
+configuration or length flag.
 
 The noise levels make the reference take 4 or 5 iterations.
 
@@ -35,6 +36,9 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import FallingEdge, ReadOnly, RisingEdge, Timer, with_timeout
 
+from test_bch_decoder import encode as bch_encode
+from test_bch_decoder import kpayload
+from test_bch_decoder import run_golden as bch_golden
 from test_bit_deinterleaver import run_golden as bdi_golden
 from test_constellation_demapper import golden as dmp_golden
 from test_constellation_demapper import pack
@@ -75,13 +79,15 @@ def labels(mod, rate, noise):
 
 
 def transmit(rnd, rate, mod, short, sigma, noise, count):
-    """-> (info bit lists, cells with TLAST per codeword)."""
+    """-> (payload bit lists, cells with TLAST per codeword)."""
     q = permutation(rate, mod, short)
     table = labels(mod, rate, noise)
     bps = BPS[mod]
     infos, cells = [], []
     for _ in range(count):
-        info = [rnd.getrandbits(1) for _ in range(nouter(rate, short))]
+        payload = [rnd.getrandbits(1) for _ in range(kpayload(rate, short))]
+        info = bch_encode(rate, short, payload)
+        assert len(info) == nouter(rate, short)
         cw = encode(rate, short, info)
         tx = [0] * len(cw)
         for k, src in enumerate(q):
@@ -92,7 +98,7 @@ def transmit(rnd, rate, mod, short, sigma, noise, count):
             re = max(-32768, min(32767, round(re + rnd.gauss(0, sigma))))
             im = max(-32768, min(32767, round(im + rnd.gauss(0, sigma))))
             cells.append((re, im, c == n_cells - 1))
-        infos.append(info)
+        infos.append(payload)
     return infos, cells
 
 
@@ -102,7 +108,11 @@ def reference(rate, mod, short, noise, scale_q2, max_iter, cells):
     n = 16200 if short else 64800
     words = [flat[i : i + n] for i in range(0, len(flat), n)]
     deint = bdi_golden((rate, mod, short), words)
-    return k, ldpc_golden((rate, short, scale_q2, max_iter), deint)
+    ldpc = ldpc_golden((rate, short, scale_q2, max_iter), deint)
+    bch = bch_golden(
+        (rate, short), [((conv << 8) | iters, bits) for bits, conv, iters in ldpc]
+    )
+    return k, ldpc, bch
 
 
 async def reset_dut(dut, rate, mod, short, k, scale_q2, max_iter):
@@ -162,7 +172,7 @@ async def collect(dut, out, rnd):
             bits.append(beat[0])
             held = None
             if beat[1]:
-                out.append((bits, beat[2] >> 8, beat[2] & 0xFF))
+                out.append((bits, beat[2]))
                 bits = []
         else:
             held = beat
@@ -179,15 +189,15 @@ async def run_chain(
     sigma = amp / math.sqrt(2 * 10 ** (snr_db / 10))
     noise = "%.6f" % (2 * sigma**2 / 32768**2)
     infos, cells = transmit(rnd, rate, mod, short, sigma, noise, count)
-    k, golden = reference(rate, mod, short, noise, scale_q2, max_iter, cells)
-    for g, info in zip(golden, infos):
-        assert g[1] == 1, "stimulus does not converge in the reference"
-        assert g[0] == info, "reference does not recover the information bits"
+    k, ldpc, golden = reference(rate, mod, short, noise, scale_q2, max_iter, cells)
+    for lg, g, payload in zip(ldpc, golden, infos):
+        assert lg[1] == 1, "stimulus does not converge in the reference"
+        assert g == (1, 0, payload), "reference does not recover the payload"
 
     await reset_dut(dut, rate, mod, short, k, scale_q2, max_iter)
     out = []
     task = cocotb.start_soon(collect(dut, out, random.Random(seed + 1)))
-    per_cw = 1400000 * (max(g[2] for g in golden) + 1) + 200000
+    per_cw = 1400000 * (max(g[2] for g in ldpc) + 1) + 400000
     await with_timeout(source(dut, cells), count * per_cw * 10, "ns")
     deadline = count * per_cw
     while len(out) < count and deadline > 0:
@@ -199,25 +209,26 @@ async def run_chain(
 
     n = 16200 if short else 64800
     assert len(out) == count, f"{len(out)} codewords out, expected {count}"
-    for i, (got, exp) in enumerate(zip(out, golden)):
-        assert (
-            got[1:] == exp[1:]
-        ), f"codeword {i}: (conv, iters) {got[1:]}, expected {exp[1:]}"
-        bad = [b for b in range(len(exp[0])) if got[0][b] != exp[0][b]]
-        assert (
-            len(got[0]) == len(exp[0]) and not bad
-        ), f"codeword {i}: {len(bad)} bits differ"
+    for i, ((bits, tuser), lg, exp) in enumerate(zip(out, ldpc, golden)):
+        want = (lg[1] << 13) | (lg[2] << 5) | (exp[0] << 4) | exp[1]
+        assert tuser == want, f"codeword {i}: TUSER {tuser:#x}, expected {want:#x}"
+        assert len(bits) == len(exp[2]), f"codeword {i}: {len(bits)} bits out"
+        bad = [b for b in range(len(bits)) if bits[b] != exp[2][b]]
+        assert not bad, f"codeword {i}: {len(bad)} bits differ"
     assert int(dut.llr_beats.value) == count * n
     assert int(dut.cw_beats.value) == count * n
+    assert int(dut.info_beats.value) == count * nouter(rate, short)
     for flag in (
         "dmp_cfg_invalid",
         "bdi_cfg_invalid",
         "bdi_block_length_error",
         "ldpc_cfg_invalid",
         "ldpc_block_length_error",
+        "bch_cfg_invalid",
+        "bch_block_length_error",
     ):
         assert int(getattr(dut, flag).value) == 0, f"{flag} raised"
-    dut._log.info("mod %d rate %d: %s", mod, rate, [g[1:] for g in golden])
+    dut._log.info("mod %d rate %d: %s", mod, rate, [g[1:] for g in ldpc])
 
 
 @cocotb.test(timeout_time=3600000, timeout_unit="ms")

@@ -2,13 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Alfred Wanga
 //
 // fec_chain_tb.v — integration top: constellation_demapper ->
-// bit_deinterleaver -> ldpc_decoder
+// bit_deinterleaver -> ldpc_decoder -> bch_decoder
 //
 // Testbench-only wiring for test_fec_chain_tb.py, one clock domain. The
 // demapper's int8 LLRs (TLAST on a FEC Block's last cell's last LLR)
 // feed the bit de-interleaver, whose codeword-order LLRs (TLAST on bit
-// Ninner - 1) feed the decoder. The beat counters are testbench
-// instrumentation for the status checks.
+// Ninner - 1) feed the LDPC decoder, whose Nouter information bits and
+// TUSER = {converged, iterations} feed the BCH decoder (converged enables
+// its decode). The beat counters are testbench instrumentation for the
+// status checks.
 
 module fec_chain_tb #(
     parameter NUC2D_HEX = "nuc2d.hex",
@@ -33,8 +35,11 @@ module fec_chain_tb #(
     output wire        bdi_block_length_error,
     output wire        ldpc_cfg_invalid,
     output wire        ldpc_block_length_error,
+    output wire        bch_cfg_invalid,
+    output wire        bch_block_length_error,
     output reg  [31:0] llr_beats,
     output reg  [31:0] cw_beats,
+    output reg  [31:0] info_beats,
 
     input  wire [31:0] s_axis_tdata,
     input  wire        s_axis_tvalid,
@@ -45,20 +50,24 @@ module fec_chain_tb #(
     output wire        m_axis_tvalid,
     input  wire        m_axis_tready,
     output wire        m_axis_tlast,
-    output wire [8:0]  m_axis_tuser
+    output wire [13:0] m_axis_tuser
 );
 
     wire [7:0] llr_tdata, cw_tdata;
     wire       llr_tvalid, llr_tready, llr_tlast;
     wire       cw_tvalid, cw_tready, cw_tlast;
+    wire       info_tdata, info_tvalid, info_tready, info_tlast;
+    wire [8:0] info_tuser;
 
     always @(posedge clk) begin
         if (rst) begin
-            llr_beats <= 32'd0;
-            cw_beats  <= 32'd0;
+            llr_beats  <= 32'd0;
+            cw_beats   <= 32'd0;
+            info_beats <= 32'd0;
         end else begin
             if (llr_tvalid && llr_tready) llr_beats <= llr_beats + 32'd1;
             if (cw_tvalid && cw_tready) cw_beats <= cw_beats + 32'd1;
+            if (info_tvalid && info_tready) info_beats <= info_beats + 32'd1;
         end
     end
 
@@ -91,6 +100,18 @@ module fec_chain_tb #(
         .cfg_invalid(ldpc_cfg_invalid), .block_length_error(ldpc_block_length_error),
         .s_axis_tdata(cw_tdata), .s_axis_tvalid(cw_tvalid),
         .s_axis_tready(cw_tready), .s_axis_tlast(cw_tlast),
+        .m_axis_tdata(info_tdata), .m_axis_tvalid(info_tvalid),
+        .m_axis_tready(info_tready), .m_axis_tlast(info_tlast),
+        .m_axis_tuser(info_tuser)
+    );
+
+    bch_decoder u_bch (
+        .clk(clk), .rst(rst),
+        .cfg_code_rate(cfg_code_rate), .cfg_short(cfg_short),
+        .cfg_invalid(bch_cfg_invalid), .block_length_error(bch_block_length_error),
+        .s_axis_tdata(info_tdata), .s_axis_tvalid(info_tvalid),
+        .s_axis_tready(info_tready), .s_axis_tlast(info_tlast),
+        .s_axis_tuser(info_tuser),
         .m_axis_tdata(m_axis_tdata), .m_axis_tvalid(m_axis_tvalid),
         .m_axis_tready(m_axis_tready), .m_axis_tlast(m_axis_tlast),
         .m_axis_tuser(m_axis_tuser)
